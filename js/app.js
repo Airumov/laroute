@@ -4,7 +4,6 @@ import {
   buildIntervalColorMap,
   groupOrdersIntoStops,
   analyzeOutliersAndRoute,
-  suggestQueuePositions,
   parseIntervalMinutes,
   formatMinutesAsTime
 } from './routeAnalyzer.js';
@@ -62,7 +61,6 @@ const state = {
   osrmRoute: null,
   osrmLoading: false,
   lastDelivered: null,
-  manualOrder: new Map(),
   doneOrders: loadDoneOrders(),
   geocodeAbort: null
 };
@@ -144,6 +142,13 @@ function initMap() {
   outlierLinesLayer = L.layerGroup().addTo(map);
   routeLayer = L.layerGroup().addTo(map);
   markersLayer = L.layerGroup().addTo(map);
+
+  map.on('popupopen', () => {
+    document.getElementById('viewMap')?.classList.add('has-open-popup');
+  });
+  map.on('popupclose', () => {
+    document.getElementById('viewMap')?.classList.remove('has-open-popup');
+  });
 
   map.on('click', (e) => {
     if (!state.pickingStopId) return;
@@ -313,7 +318,6 @@ function markAllStopOrdersDone(stopId) {
 function resetAllDoneOrders() {
   state.doneOrders.clear();
   state.lastDelivered = null;
-  state.manualOrder.clear();
   saveDoneOrders();
   recalculateAnalysis();
   renderAll();
@@ -372,8 +376,7 @@ function recalculateAnalysis() {
     state.returnToWarehouse,
     state.serviceMinPerOrder,
     state.shiftStartMin,
-    liveState,
-    state.manualOrder
+    liveState
   );
 }
 
@@ -870,17 +873,10 @@ function buildPopupElement(stop) {
   const navUrl = `https://yandex.ru/maps/?pt=${stop.lng},${stop.lat}&z=16&l=map`;
 
   const badges = [];
-  const isManualOrder = state.manualOrder.has(stop.id);
   if (isStopDone(stop)) {
     badges.push(`<span class="badge badge-success">✓ Доставлен</span>`);
   } else {
-    badges.push(
-      `<button type="button" class="badge badge-neutral badge-editable ${
-        isManualOrder ? 'is-pinned' : ''
-      }" data-edit-order="${stop.id}" title="Нажмите, чтобы изменить номер в очереди">${
-        isManualOrder ? '📌 ' : ''
-      }№${stop.recommendedIndex} по маршруту ✏️</button>`
-    );
+    badges.push(`<span class="badge badge-neutral">№${stop.recommendedIndex} по маршруту</span>`);
   }
   if (stop.etaMinutes != null) {
     const tStr = formatMinutesAsTime(stop.etaMinutes);
@@ -954,34 +950,10 @@ function buildPopupElement(stop) {
       )}" class="popup-sms-btn" title="Отправить СМС с ориентировочным временем"><span class="pa-ico">💬</span><span class="pa-lbl">СМС</span></a>`
     : '';
 
-  const activeMax = Math.max(1, state.stops.filter((s) => s.recommendedIndex != null).length);
-  const suggestions = !isStopDone(stop) ? suggestQueuePositions(stop, state.stops, state.warehouse) : [];
-  const chipsHtml = suggestions
-    .map(
-      (sg) =>
-        `<button type="button" class="order-chip" data-set-order-val="${sg.index}">${escapeHtml(
-          sg.label
-        )}</button>`
-    )
-    .join('');
-
-  const orderEditorHtml = !isStopDone(stop)
-    ? `<div class="order-editor hidden" data-order-editor>
-        <div class="order-editor-row">
-          <span>Позиция:</span>
-          <input type="number" min="1" max="${activeMax}" value="${stop.recommendedIndex}" data-order-input />
-          <button type="button" class="order-apply-btn" data-apply-order>✓ Применить</button>
-          ${isManualOrder ? '<button type="button" class="order-reset-btn" data-reset-order>↺ Авто</button>' : ''}
-        </div>
-        ${chipsHtml ? `<div class="order-chips">${chipsHtml}</div>` : ''}
-      </div>`
-    : '';
-
   const isPickingThis = state.pickingStopId === stop.id;
   div.innerHTML = `
     <div class="popup-address">${escapeHtml(stop.rawAddress)}</div>
     <div class="popup-meta">${badges.join('')}</div>
-    ${orderEditorHtml}
     <div class="popup-orders">${ordersHtml}</div>
     ${markAllBtnHtml}
     <div class="popup-actions">
@@ -1009,63 +981,6 @@ function buildPopupElement(stop) {
       map.closePopup();
     });
   }
-
-  const editOrderBtn = div.querySelector('[data-edit-order]');
-  const orderEditor = div.querySelector('[data-order-editor]');
-  const orderInput = div.querySelector('[data-order-input]');
-  const applyManualOrder = (newPos) => {
-    if (newPos == null) {
-      state.manualOrder.delete(stop.id);
-    } else {
-      const clamped = Math.max(1, Math.min(activeMax, Math.round(newPos)));
-      state.manualOrder.set(stop.id, clamped);
-    }
-    state.openPopupStopId = stop.id;
-    recalculateAnalysis();
-    renderAll();
-    if (state.showRouteLine) updateRoadRoute();
-  };
-  if (editOrderBtn && orderEditor) {
-    editOrderBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const hidden = orderEditor.classList.toggle('hidden');
-      if (!hidden && orderInput) {
-        orderInput.focus();
-        orderInput.select();
-      }
-    });
-  }
-  const applyOrderBtn = div.querySelector('[data-apply-order]');
-  if (applyOrderBtn && orderInput) {
-    applyOrderBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const val = parseInt(orderInput.value, 10);
-      if (Number.isFinite(val)) applyManualOrder(val);
-    });
-  }
-  if (orderInput) {
-    orderInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const val = parseInt(orderInput.value, 10);
-        if (Number.isFinite(val)) applyManualOrder(val);
-      }
-    });
-  }
-  const resetOrderBtn = div.querySelector('[data-reset-order]');
-  if (resetOrderBtn) {
-    resetOrderBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      applyManualOrder(null);
-    });
-  }
-  div.querySelectorAll('[data-set-order-val]').forEach((chip) => {
-    chip.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const val = parseInt(chip.dataset.setOrderVal, 10);
-      if (Number.isFinite(val)) applyManualOrder(val);
-    });
-  });
 
   const pickBtn = div.querySelector('[data-pick-stop]');
   if (pickBtn) {
@@ -1714,9 +1629,9 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.073',
+  version: 'v 0.076',
   changes: [
-    '<strong>Ручное редактирование очереди:</strong> нажмите на «№ по маршруту ✏️» в карточке маркера, чтобы ввести свой номер или выбрать подсказку («По пути», «Раньше», «В конец») с мгновенным пересчётом времени.',
+    '<strong>Чистый экран при открытой карточке:</strong> кнопки карты (кроме «🔍 Поиск») автоматически скрываются, пока открыта карточка маркера.',
     '<strong>Окно обновлений:</strong> после каждого обновления на GitHub приложение кратко покажет список новых функций при первом запуске.',
     '<strong>Поиск и перенос точек:</strong> кнопка «🔍 Поиск» на карте и защита от случайного нажатия «📍 Переместить» (переключается в «✕ Отменить»).',
     '<strong>Удобнее в работе:</strong> кнопка «💬 СМС» с временем прибытия в карточке заказа и кнопка «Доставить» вместо «Отметить».'
