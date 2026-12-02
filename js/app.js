@@ -77,6 +77,7 @@ const els = {
   pdfInput: document.getElementById('pdfInput'),
   btnDemo: document.getElementById('btnDemo'),
   btnDemoEmpty: document.getElementById('btnDemoEmpty'),
+  btnLearnerStatus: document.getElementById('btnLearnerStatus'),
   routeMeta: document.getElementById('routeMeta'),
   progressBanner: document.getElementById('progressBanner'),
   progressText: document.getElementById('progressText'),
@@ -510,6 +511,8 @@ async function loadRouteData(data, shouldGeocode = true) {
   recalculateAnalysis();
 
   els.emptyState.classList.add('hidden');
+  els.btnDemo?.classList.add('hidden');
+  els.btnLearnerStatus?.classList.remove('hidden');
   els.controlsBar.classList.remove('hidden');
   els.bottomNav.classList.remove('hidden');
   switchTab(state.activeTab);
@@ -600,6 +603,7 @@ function renderStatsAndFilters() {
   const totalOrders = state.orders.length;
   const totalStops = state.stops.length;
   const totalPacks = state.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
   const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
 
   const lr = getLearnerStats();
@@ -610,23 +614,19 @@ function renderStatsAndFilters() {
     ? `Обучено по ${lr.samples} реальным переходам (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
     : `Идёт сбор замеров скорости в полях (${lr.samples} из ${lr.minSamples}, отсеяно: ${lr.rejectedCount}). Нажмите для сброса.`;
 
+  if (els.btnLearnerStatus) {
+    els.btnLearnerStatus.textContent = learnerLabel;
+    els.btnLearnerStatus.title = learnerTitle;
+    els.btnLearnerStatus.dataset.learnerTitle = learnerTitle;
+  }
+
   els.statsRow.innerHTML = `
     <span class="stat-item">Точек: <strong>${totalStops}</strong></span>
     <span class="stat-item">Заказов: <strong>${totalOrders}</strong></span>
     <span class="stat-item">Паков: <strong>${totalPacks}</strong></span>
+    <span class="stat-item">Вещей: <strong>${totalQty}</strong></span>
     <span class="stat-item">Выполнено: <strong>${doneCount}/${totalOrders}</strong></span>
-    <button type="button" id="btnLearnerStatus" class="stat-item stat-learner" title="${escapeHtml(learnerTitle)}">${learnerLabel}</button>
   `;
-  const btnLearner = document.getElementById('btnLearnerStatus');
-  if (btnLearner) {
-    btnLearner.addEventListener('click', () => {
-      if (confirm(`${learnerTitle}\n\nСбросить накопленную статистику скорости?`)) {
-        resetLearnerStats();
-        recalculateAnalysis();
-        renderAll();
-      }
-    });
-  }
 
   // Render traffic-light schedule health bar + current interval finish + warehouse return ETA
   const slack = state.analysis.minSlackMin;
@@ -1680,6 +1680,17 @@ const startDemo = () => loadRouteData(DEMO_ROUTE_DATA, true);
 els.btnDemo.addEventListener('click', startDemo);
 els.btnDemoEmpty.addEventListener('click', startDemo);
 
+if (els.btnLearnerStatus) {
+  els.btnLearnerStatus.addEventListener('click', () => {
+    const title = els.btnLearnerStatus.dataset.learnerTitle || els.btnLearnerStatus.title || '';
+    if (confirm(`${title}\n\nСбросить накопленную статистику скорости?`)) {
+      resetLearnerStats();
+      recalculateAnalysis();
+      renderAll();
+    }
+  });
+}
+
 const cancelGeocode = () => {
   if (state.geocodeAbort) state.geocodeAbort.abort();
   els.progressBanner.classList.add('hidden');
@@ -1758,9 +1769,9 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.087',
+  version: 'v 0.088',
   changes: [
-    '<strong>Кнопка 🧠 всегда на виду:</strong> убрали дублирующую сумму из верхней строки (она осталась во вкладке «Районы» → «Фронт работы») и сделали индикатор обучения темпу компактнее.',
+    '<strong>Кнопка 🧠 в шапке маршрута:</strong> в режиме карты кнопка локального обучения темпу переехала на место «Демо» в верхней панели, а в инфо-строке появилось общее количество вещей на маршруте.',
     '<strong>Отступ под «чёлку» iPhone 📱:</strong> верхняя панель больше не перекрывается статус-баром при установке как приложение на iOS.',
     '<strong>Плавные анимации ✨:</strong> мягкое появление карточки маркера, тактильный отклик кнопок при нажатии и плавный переход от стартового экрана к карте.',
     '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре теперь можно выбрать сразу 2–3 нужных интервала одновременно.',

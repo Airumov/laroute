@@ -1777,6 +1777,11 @@ html, body {
   transform: scale(0.95);
 }
 
+.btn-learner-top {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .stat-learner {
   border: 1px solid #bfdbfe;
   background: #eff6ff;
