@@ -31,20 +31,17 @@
         <div class="brand">
           <span class="brand-icon" aria-hidden="true">📍</span>
           <div>
-            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.088</span></h1>
+            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.089</span></h1>
             <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
           </div>
         </div>
       </div>
 
-      <div class="topbar-actions">
+      <div id="topbarActions" class="topbar-actions hidden">
         <button id="btnGuideTop" class="btn btn-secondary" type="button" title="Как пользоваться приложением">
           ❓<span class="hide-xs"> Гайд</span>
         </button>
-        <button id="btnDemo" class="btn btn-secondary" type="button" title="Загрузить пример маршрутного листа">
-          Демо
-        </button>
-        <button id="btnLearnerStatus" class="btn btn-secondary btn-learner-top hidden" type="button" title="Локальное обучение темпу"></button>
+        <button id="btnLearnerStatus" class="btn btn-secondary btn-learner-top" type="button" title="Локальное обучение темпу"></button>
         <label class="btn btn-primary file-btn" for="pdfInput">
           <span>📄 <span class="hide-xs">Загрузить </span>PDF</span>
           <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />

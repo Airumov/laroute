@@ -75,7 +75,7 @@ const state = {
 // DOM Elements
 const els = {
   pdfInput: document.getElementById('pdfInput'),
-  btnDemo: document.getElementById('btnDemo'),
+  topbarActions: document.getElementById('topbarActions'),
   btnDemoEmpty: document.getElementById('btnDemoEmpty'),
   btnLearnerStatus: document.getElementById('btnLearnerStatus'),
   routeMeta: document.getElementById('routeMeta'),
@@ -511,8 +511,7 @@ async function loadRouteData(data, shouldGeocode = true) {
   recalculateAnalysis();
 
   els.emptyState.classList.add('hidden');
-  els.btnDemo?.classList.add('hidden');
-  els.btnLearnerStatus?.classList.remove('hidden');
+  els.topbarActions?.classList.remove('hidden');
   els.controlsBar.classList.remove('hidden');
   els.bottomNav.classList.remove('hidden');
   switchTab(state.activeTab);
@@ -1677,7 +1676,6 @@ els.pdfInput.addEventListener('change', async (e) => {
 });
 
 const startDemo = () => loadRouteData(DEMO_ROUTE_DATA, true);
-els.btnDemo.addEventListener('click', startDemo);
 els.btnDemoEmpty.addEventListener('click', startDemo);
 
 if (els.btnLearnerStatus) {
@@ -1769,13 +1767,13 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.088',
+  version: 'v 0.089',
   changes: [
-    '<strong>Кнопка 🧠 в шапке маршрута:</strong> в режиме карты кнопка локального обучения темпу переехала на место «Демо» в верхней панели, а в инфо-строке появилось общее количество вещей на маршруте.',
+    '<strong>Чистый старт и полировка карты ✨:</strong> убрали дублирующие кнопки из шапки на стартовом экране, выровняли строку статистики по центру и опустили легенду интервалов к самому низу карты.',
+    '<strong>Кнопка 🧠 в шапке маршрута:</strong> в режиме карты кнопка локального обучения темпу переехала в верхнюю панель, а в инфо-строке появилось количество вещей.',
     '<strong>Отступ под «чёлку» iPhone 📱:</strong> верхняя панель больше не перекрывается статус-баром при установке как приложение на iOS.',
-    '<strong>Плавные анимации ✨:</strong> мягкое появление карточки маркера, тактильный отклик кнопок при нажатии и плавный переход от стартового экрана к карте.',
-    '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре теперь можно выбрать сразу 2–3 нужных интервала одновременно.',
-    '<strong>Минималистичные иконки навигации:</strong> обновлённые векторные иконки «Карта», «Маршрут» и «Районы» в нижней панели.'
+    '<strong>Плавные анимации:</strong> мягкое появление карточки маркера, тактильный отклик кнопок и плавный переход от стартового экрана к карте.',
+    '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре можно выбрать сразу 2–3 нужных интервала одновременно.'
   ]
 };
 
