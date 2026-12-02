@@ -9,6 +9,12 @@ import {
 } from './routeAnalyzer.js';
 import { fetchRoadRoute } from './osrmRouter.js';
 import { DEMO_ROUTE_DATA } from './demoData.js';
+import {
+  getLearnedSpeedKmh,
+  getLearnerStats,
+  recordFieldDelivery,
+  resetLearnerStats
+} from './routeLearner.js';
 
 const DONE_STORAGE_KEY = 'routemap_done_orders_v1';
 const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
@@ -257,14 +263,30 @@ function toggleOrderDone(orderId) {
   if (!wasDone) {
     const parentStop = state.stops.find((s) => s.orders.some((o) => o.orderId === orderId));
     if (parentStop && isStopDone(parentStop) && parentStop.lat != null && parentStop.lng != null) {
-      const now = new Date();
+      const prevDelivered = state.lastDelivered;
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
       state.lastDelivered = {
         stopId: parentStop.id,
         lat: parentStop.lat,
         lng: parentStop.lng,
         address: parentStop.normAddress,
-        timeMin: now.getHours() * 60 + now.getMinutes()
+        timeMin: now.getHours() * 60 + now.getMinutes(),
+        timestampMs: nowMs
       };
+      if (prevDelivered && prevDelivered.stopId !== parentStop.id && prevDelivered.timestampMs) {
+        const elapsedMin = (nowMs - prevDelivered.timestampMs) / 60000;
+        recordFieldDelivery(
+          { id: prevDelivered.stopId, lat: prevDelivered.lat, lng: prevDelivered.lng },
+          parentStop,
+          elapsedMin
+        ).then((res) => {
+          if (res.accepted) {
+            recalculateAnalysis();
+            renderAll();
+          }
+        });
+      }
     }
   } else if (state.lastDelivered) {
     const stillHasDone = state.stops.some((s) => isStopDone(s) && s.lat != null);
@@ -299,14 +321,30 @@ function markAllStopOrdersDone(stopId) {
   }
   saveDoneOrders();
   if (stop.lat != null && stop.lng != null) {
-    const now = new Date();
+    const prevDelivered = state.lastDelivered;
+    const nowMs = Date.now();
+    const now = new Date(nowMs);
     state.lastDelivered = {
       stopId: stop.id,
       lat: stop.lat,
       lng: stop.lng,
       address: stop.normAddress,
-      timeMin: now.getHours() * 60 + now.getMinutes()
+      timeMin: now.getHours() * 60 + now.getMinutes(),
+      timestampMs: nowMs
     };
+    if (prevDelivered && prevDelivered.stopId !== stop.id && prevDelivered.timestampMs) {
+      const elapsedMin = (nowMs - prevDelivered.timestampMs) / 60000;
+      recordFieldDelivery(
+        { id: prevDelivered.stopId, lat: prevDelivered.lat, lng: prevDelivered.lng },
+        stop,
+        elapsedMin
+      ).then((res) => {
+        if (res.accepted) {
+          recalculateAnalysis();
+          renderAll();
+        }
+      });
+    }
   }
   recalculateAnalysis();
   renderAll();
@@ -376,7 +414,8 @@ function recalculateAnalysis() {
     state.returnToWarehouse,
     state.serviceMinPerOrder,
     state.shiftStartMin,
-    liveState
+    liveState,
+    getLearnedSpeedKmh()
   );
 }
 
@@ -556,13 +595,32 @@ function renderStatsAndFilters() {
   const totalPrice = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
   const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
 
+  const lr = getLearnerStats();
+  const learnerLabel = lr.active
+    ? `🧠 ~${lr.speedKmh} км/ч (${lr.samples})`
+    : `🧠 Обучение ${lr.samples}/${lr.minSamples}`;
+  const learnerTitle = lr.active
+    ? `Обучено по ${lr.samples} реальным переходам (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
+    : `Идёт сбор замеров скорости в полях (${lr.samples} из ${lr.minSamples}, отсеяно: ${lr.rejectedCount}). Нажмите для сброса.`;
+
   els.statsRow.innerHTML = `
     <span class="stat-item">Точек: <strong>${totalStops}</strong></span>
     <span class="stat-item">Заказов: <strong>${totalOrders}</strong></span>
     <span class="stat-item">Паков: <strong>${totalPacks}</strong></span>
     <span class="stat-item">Сумма: <strong>${formatMoney(totalPrice)}</strong></span>
     <span class="stat-item">Выполнено: <strong>${doneCount}/${totalOrders}</strong></span>
+    <button type="button" id="btnLearnerStatus" class="stat-item stat-learner" title="${escapeHtml(learnerTitle)}">${learnerLabel}</button>
   `;
+  const btnLearner = document.getElementById('btnLearnerStatus');
+  if (btnLearner) {
+    btnLearner.addEventListener('click', () => {
+      if (confirm(`${learnerTitle}\n\nСбросить накопленную статистику скорости?`)) {
+        resetLearnerStats();
+        recalculateAnalysis();
+        renderAll();
+      }
+    });
+  }
 
   // Render traffic-light schedule health bar + current interval finish + warehouse return ETA
   const slack = state.analysis.minSlackMin;
@@ -1614,25 +1672,25 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-// Rotate through the 4 start-screen background patterns on each load/refresh
+// Rotate through the 5 start-screen background patterns on each load/refresh
 (function applyStartPattern() {
   const KEY = 'routemap_bg_pattern_idx';
   let idx = 0;
   try {
-    idx = (parseInt(localStorage.getItem(KEY) || '0', 10) || 0) % 4;
-    localStorage.setItem(KEY, String((idx + 1) % 4));
+    idx = (parseInt(localStorage.getItem(KEY) || '0', 10) || 0) % 5;
+    localStorage.setItem(KEY, String((idx + 1) % 5));
   } catch {
-    idx = Math.floor(Math.random() * 4);
+    idx = Math.floor(Math.random() * 5);
   }
   els.emptyState?.classList.add(`pattern-${idx + 1}`);
 })();
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.076',
+  version: 'v 0.079',
   changes: [
+    '<strong>Полевое обучение скорости 🧠:</strong> приложение учится вашей реальной скорости по кнопке «Доставить» (с защитой от случайных/быстрых нажатий, физическим фильтром 5–75 км/ч и проверкой GPS).',
     '<strong>Чистый экран при открытой карточке:</strong> кнопки карты (кроме «🔍 Поиск») автоматически скрываются, пока открыта карточка маркера.',
-    '<strong>Окно обновлений:</strong> после каждого обновления на GitHub приложение кратко покажет список новых функций при первом запуске.',
     '<strong>Поиск и перенос точек:</strong> кнопка «🔍 Поиск» на карте и защита от случайного нажатия «📍 Переместить» (переключается в «✕ Отменить»).',
     '<strong>Удобнее в работе:</strong> кнопка «💬 СМС» с временем прибытия в карточке заказа и кнопка «Доставить» вместо «Отметить».'
   ]

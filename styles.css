@@ -509,30 +509,38 @@ html, body {
 }
 
 .empty-state.pattern-1 {
-  /* Wavy coral/orange/slate stripes */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='240' viewBox='0 0 320 240'%3E%3Crect width='320' height='240' fill='%23fff7f4'/%3E%3Cpath d='M-20 40 Q80 -10 180 40 T340 40' fill='none' stroke='%23fb7154' stroke-width='16'/%3E%3Cpath d='M-20 65 Q80 15 180 65 T340 65' fill='none' stroke='%23ef4423' stroke-width='10'/%3E%3Cpath d='M-20 88 Q80 38 180 88 T340 88' fill='none' stroke='%23cbd5e1' stroke-width='8'/%3E%3Cpath d='M-20 120 Q80 70 180 120 T340 120' fill='none' stroke='%23fdba9a' stroke-width='18'/%3E%3Cpath d='M-20 152 Q80 102 180 152 T340 152' fill='none' stroke='%23f9735b' stroke-width='12'/%3E%3Cpath d='M-20 185 Q80 135 180 185 T340 185' fill='none' stroke='%23ef4423' stroke-width='14'/%3E%3Cpath d='M-20 215 Q80 165 180 215 T340 215' fill='none' stroke='%2394a3b8' stroke-width='8'/%3E%3C/svg%3E");
-  background-size: 320px 240px;
+  background-color: #fff7f4;
+  background-image: url('./assets/pattern-1.jpg');
+  background-size: cover;
+  background-position: center;
 }
 
 .empty-state.pattern-2 {
-  /* Halftone red/coral dots wave */
   background-color: #ef3b1f;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' fill='%23ef3b1f'/%3E%3Ccircle cx='20' cy='20' r='11' fill='%23ffffff'/%3E%3Ccircle cx='60' cy='22' r='8' fill='%23ffffff'/%3E%3Ccircle cx='100' cy='20' r='10' fill='%23ffffff'/%3E%3Ccircle cx='40' cy='50' r='12' fill='%23ffffff'/%3E%3Ccircle cx='80' cy='48' r='9' fill='%23ffffff'/%3E%3Ccircle cx='18' cy='80' r='7' fill='%23ffffff'/%3E%3Ccircle cx='60' cy='82' r='13' fill='%23ffffff'/%3E%3Ccircle cx='102' cy='80' r='8' fill='%23ffffff'/%3E%3Ccircle cx='40' cy='110' r='10' fill='%23ffffff'/%3E%3Ccircle cx='82' cy='108' r='11' fill='%23ffffff'/%3E%3C/svg%3E");
-  background-size: 110px 110px;
+  background-image: url('./assets/pattern-2.jpg');
+  background-size: cover;
+  background-position: center;
 }
 
 .empty-state.pattern-3 {
-  /* Coral/grey/red houndstooth geometric */
-  background-color: #ffcdb8;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffd6c4'/%3E%3Cpath d='M0 0h16l16 16v16H16L0 16z' fill='%23ef4423'/%3E%3Cpath d='M32 0h16l16 16v16H48L32 16z' fill='%2394a3b8'/%3E%3Cpath d='M16 32h16l16 16v16H32L16 48z' fill='%23f9735b'/%3E%3Cpath d='M48 32h16v32H48z' fill='%23ffffff' opacity='0.75'/%3E%3C/svg%3E");
-  background-size: 64px 64px;
+  background-color: #ffc8b0;
+  background-image: url('./assets/pattern-3.jpg');
+  background-size: cover;
+  background-position: center;
 }
 
 .empty-state.pattern-4 {
-  /* Peach wavy tartan plaid */
   background-color: #ffb899;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Crect width='160' height='160' fill='%23ffbfa3'/%3E%3Cpath d='M0 32 Q40 20 80 32 T160 32' fill='none' stroke='%23ffffff' stroke-width='4' opacity='0.8'/%3E%3Cpath d='M0 44 Q40 32 80 44 T160 44' fill='none' stroke='%23e14b2b' stroke-width='2.5' opacity='0.75'/%3E%3Cpath d='M0 112 Q40 100 80 112 T160 112' fill='none' stroke='%23ffffff' stroke-width='4' opacity='0.8'/%3E%3Cpath d='M0 124 Q40 112 80 124 T160 124' fill='none' stroke='%2364748b' stroke-width='2' opacity='0.65'/%3E%3Cpath d='M36 0 Q48 40 36 80 T36 160' fill='none' stroke='%23ffffff' stroke-width='4' opacity='0.8'/%3E%3Cpath d='M48 0 Q60 40 48 80 T48 160' fill='none' stroke='%23e14b2b' stroke-width='2.5' opacity='0.75'/%3E%3Cpath d='M116 0 Q128 40 116 80 T116 160' fill='none' stroke='%23ffffff' stroke-width='4' opacity='0.8'/%3E%3Cpath d='M128 0 Q140 40 128 80 T128 160' fill='none' stroke='%2364748b' stroke-width='2' opacity='0.65'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
+  background-image: url('./assets/pattern-4.jpg');
+  background-size: cover;
+  background-position: center;
+}
+
+.empty-state.pattern-5 {
+  background-color: #fff5f2;
+  background-image: url('./assets/pattern-5.jpg');
+  background-size: cover;
+  background-position: center;
 }
 
 .empty-card {
@@ -550,6 +558,23 @@ html, body {
 .empty-icon {
   font-size: 46px;
   margin-bottom: 10px;
+}
+
+.empty-brand-logo {
+  margin-bottom: 12px;
+}
+
+.la-wordmark-hero {
+  font-size: 38px;
+  letter-spacing: -0.04em;
+}
+
+.la-wordmark-hero .la-prefix {
+  color: #0f172a;
+}
+
+.la-wordmark-hero .la-rest {
+  color: #2563eb;
 }
 
 .empty-card h2 {
@@ -1643,6 +1668,17 @@ html, body {
 /* Hide floating map buttons (except Search) while a marker popup is open */
 #viewMap.has-open-popup .map-floating-controls > :not(#btnToggleMapSearch) {
   display: none !important;
+}
+
+.stat-learner {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 /* What's New Modal */

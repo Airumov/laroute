@@ -169,7 +169,8 @@ export function analyzeOutliersAndRoute(
   returnToWarehouse = false,
   serviceMinPerOrder = 10,
   shiftStartMin = 9 * 60,
-  liveState = null
+  liveState = null,
+  citySpeedKmh = 25
 ) {
   const geocoded = stops.filter((s) => s.lat != null && s.lng != null);
   if (geocoded.length === 0) {
@@ -244,15 +245,15 @@ export function analyzeOutliersAndRoute(
 
   // Time-window aware route recommendation starting from startAnchor (warehouse or last delivered stop) and ending toward warehouse
   const startClockMin = isLive ? liveState.startTimeMin : shiftStartMin;
-  const ordered = computeRecommendedOrder(activeStops, startAnchor, wh, startClockMin, serviceMinPerOrder);
+  const ordered = computeRecommendedOrder(activeStops, startAnchor, wh, startClockMin, serviceMinPerOrder, citySpeedKmh);
   let totalRouteKm = 0;
   let firstStopKm = 0;
   let returnKm = 0;
   let prev = startAnchor;
   let lastGeo = null;
 
-  // ETA & fitting-time simulation (~25 km/h city average + serviceMinPerOrder per order, max 20m/stop)
-  const CITY_SPEED_KMH = 25;
+  // ETA & fitting-time simulation (learned or default 25 km/h city average + serviceMinPerOrder per order, max 20m/stop)
+  const CITY_SPEED_KMH = Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
   let currentTime = isLive ? liveState.startTimeMin : shiftStartMin;
   let lateStopsCount = 0;
   let minSlackMin = Infinity;
@@ -556,7 +557,8 @@ function computeRecommendedOrder(
   startAnchor = null,
   endWarehouse = null,
   startClockMin = 9 * 60,
-  serviceMinPerOrder = 10
+  serviceMinPerOrder = 10,
+  citySpeedKmh = 25
 ) {
   const withCoords = stops.filter((s) => s.lat != null && s.lng != null);
   const withoutCoords = stops.filter((s) => s.lat == null || s.lng == null);
@@ -645,7 +647,7 @@ function computeRecommendedOrder(
   const wh = endWarehouse?.lat != null && endWarehouse?.lng != null ? endWarehouse : null;
   let currentPoint = startPt;
   let simTime = startClockMin;
-  const CITY_SPEED_KMH = 25;
+  const CITY_SPEED_KMH = Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
 
   const advanceClockAndAbsorb = (stop) => {
     const win = parseIntervalMinutes(stop.primaryInterval);

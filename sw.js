@@ -1,14 +1,20 @@
-const CACHE_NAME = 'routemap-pwa-v76';
+const CACHE_NAME = 'routemap-pwa-v79';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.webmanifest',
   './icon.svg',
+  './assets/pattern-1.jpg',
+  './assets/pattern-2.jpg',
+  './assets/pattern-3.jpg',
+  './assets/pattern-4.jpg',
+  './assets/pattern-5.jpg',
   './js/app.js',
   './js/pdfParser.js',
   './js/geocoder.js',
   './js/routeAnalyzer.js',
+  './js/routeLearner.js',
   './js/osrmRouter.js',
   './js/demoData.js',
   './data/perm_addresses.json'
