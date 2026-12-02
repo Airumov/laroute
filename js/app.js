@@ -600,13 +600,12 @@ function renderStatsAndFilters() {
   const totalOrders = state.orders.length;
   const totalStops = state.stops.length;
   const totalPacks = state.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
-  const totalPrice = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
   const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
 
   const lr = getLearnerStats();
   const learnerLabel = lr.active
-    ? `🧠 ~${lr.speedKmh} км/ч (${lr.samples})`
-    : `🧠 Обучение ${lr.samples}/${lr.minSamples}`;
+    ? `🧠 ~${lr.speedKmh} км/ч`
+    : `🧠 ${lr.samples}/${lr.minSamples}`;
   const learnerTitle = lr.active
     ? `Обучено по ${lr.samples} реальным переходам (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
     : `Идёт сбор замеров скорости в полях (${lr.samples} из ${lr.minSamples}, отсеяно: ${lr.rejectedCount}). Нажмите для сброса.`;
@@ -615,7 +614,6 @@ function renderStatsAndFilters() {
     <span class="stat-item">Точек: <strong>${totalStops}</strong></span>
     <span class="stat-item">Заказов: <strong>${totalOrders}</strong></span>
     <span class="stat-item">Паков: <strong>${totalPacks}</strong></span>
-    <span class="stat-item">Сумма: <strong>${formatMoney(totalPrice)}</strong></span>
     <span class="stat-item">Выполнено: <strong>${doneCount}/${totalOrders}</strong></span>
     <button type="button" id="btnLearnerStatus" class="stat-item stat-learner" title="${escapeHtml(learnerTitle)}">${learnerLabel}</button>
   `;
@@ -1760,13 +1758,13 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.086',
+  version: 'v 0.087',
   changes: [
+    '<strong>Кнопка 🧠 всегда на виду:</strong> убрали дублирующую сумму из верхней строки (она осталась во вкладке «Районы» → «Фронт работы») и сделали индикатор обучения темпу компактнее.',
     '<strong>Отступ под «чёлку» iPhone 📱:</strong> верхняя панель больше не перекрывается статус-баром при установке как приложение на iOS.',
     '<strong>Плавные анимации ✨:</strong> мягкое появление карточки маркера, тактильный отклик кнопок при нажатии и плавный переход от стартового экрана к карте.',
     '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре теперь можно выбрать сразу 2–3 нужных интервала одновременно.',
-    '<strong>Минималистичные иконки навигации:</strong> обновлённые векторные иконки «Карта», «Маршрут» и «Районы» в нижней панели.',
-    '<strong>Умное время в СМС 💬:</strong> вместо точной минуты подставляется 20-минутный коридор с округлением вверх (например, «с 09:40 до 10:00»).'
+    '<strong>Минималистичные иконки навигации:</strong> обновлённые векторные иконки «Карта», «Маршрут» и «Районы» в нижней панели.'
   ]
 };
 

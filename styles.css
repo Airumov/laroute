@@ -246,9 +246,10 @@ html, body {
 
 .stats-row {
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   overflow-x: auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
   scrollbar-width: none;
   white-space: nowrap;
@@ -1781,7 +1782,7 @@ html, body {
   background: #eff6ff;
   color: #1d4ed8;
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 2px 7px;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
