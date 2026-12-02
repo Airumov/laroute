@@ -386,12 +386,17 @@ function cleanPhoneHref(phone) {
 
 function buildSmsHref(phone, stop, order) {
   const digits = String(phone || '').replace(/[^\d+]/g, '');
-  const etaStr =
-    stop?.etaMinutes != null
-      ? formatMinutesAsTime(stop.etaMinutes)
-      : order?.interval || stop?.primaryInterval || '';
-  const text = etaStr
-    ? `Здравствуйте! Торговый представитель приедет к вам ориентировочно в ${etaStr}. Будьте, пожалуйста, на связи.`
+  let timePhrase = '';
+  if (stop?.etaMinutes != null && Number.isFinite(stop.etaMinutes)) {
+    const startMin = Math.ceil(stop.etaMinutes / 5) * 5;
+    const endMin = startMin + 20;
+    timePhrase = `с ${formatMinutesAsTime(startMin)} до ${formatMinutesAsTime(endMin)}`;
+  } else {
+    const fallbackIv = order?.interval || stop?.primaryInterval || '';
+    if (fallbackIv) timePhrase = `в интервале ${fallbackIv}`;
+  }
+  const text = timePhrase
+    ? `Здравствуйте! Торговый представитель приедет к вам ориентировочно ${timePhrase}. Будьте, пожалуйста, на связи.`
     : `Здравствуйте! Торговый представитель скоро приедет к вам с доставкой. Будьте, пожалуйста, на связи.`;
   return `sms:${digits}?body=${encodeURIComponent(text)}`;
 }
@@ -1690,8 +1695,9 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.080',
+  version: 'v 0.081',
   changes: [
+    '<strong>Умное время в СМС 💬:</strong> вместо точной минуты теперь подставляется удобный 20-минутный коридор с округлением вверх (например, «с 09:40 до 10:00»).',
     '<strong>Удобная карточка на смартфонах:</strong> при большом числе заказов на адресе список прокручивается внутри карточки, а кнопки «Доставить все», «Навигатор», «СМС» и «Переместить» всегда видны и не уезжают за экран.',
     '<strong>Полевое обучение скорости 🧠:</strong> приложение учится вашей реальной скорости по кнопке «Доставить» (с защитой от случайных нажатий и проверкой GPS).',
     '<strong>Чистый экран при открытой карточке:</strong> кнопки карты (кроме «🔍 Поиск») и легенда скрываются, пока открыта карточка маркера.',
