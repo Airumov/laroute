@@ -708,7 +708,10 @@ html, body {
 /* Popup */
 .popup-card {
   min-width: 230px;
-  max-width: 290px;
+  max-width: min(290px, calc(100vw - 56px));
+  max-height: min(390px, 48dvh);
+  display: flex;
+  flex-direction: column;
   font-size: 13px;
   line-height: 1.4;
 }
@@ -717,6 +720,7 @@ html, body {
   font-weight: 700;
   font-size: 14px;
   margin-bottom: 4px;
+  flex-shrink: 0;
 }
 
 .popup-meta {
@@ -724,11 +728,15 @@ html, body {
   flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 8px;
+  flex-shrink: 0;
 }
 
 .popup-orders {
-  max-height: 210px;
+  flex: 1 1 auto;
+  min-height: 76px;
+  max-height: min(175px, 24dvh);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -748,6 +756,7 @@ html, body {
   align-items: stretch;
   gap: 6px;
   margin-top: 8px;
+  flex-shrink: 0;
 }
 
 .popup-actions a,
@@ -1665,8 +1674,10 @@ html, body {
   background: #e2e8f0;
 }
 
-/* Hide floating map buttons (except Search) while a marker popup is open */
-#viewMap.has-open-popup .map-floating-controls > :not(#btnToggleMapSearch) {
+/* Hide floating map buttons (except Search), legend, and zoom while a marker popup is open */
+#viewMap.has-open-popup .map-floating-controls > :not(#btnToggleMapSearch),
+#viewMap.has-open-popup .map-legend,
+#viewMap.has-open-popup .leaflet-control-zoom {
   display: none !important;
 }
 
