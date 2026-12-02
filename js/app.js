@@ -666,8 +666,9 @@ function renderStatsAndFilters() {
 
     els.trafficLightBar.className = `traffic-light-bar ${zoneClass}`;
     els.trafficLightBar.innerHTML = `
-      <div class="traffic-top">
+      <div class="traffic-top" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <span>${zoneText}</span>
+        <button id="btnRefreshEta" class="btn-refresh-eta" type="button" title="Пересчитать на текущее время">🔄 Обновить</button>
       </div>
       <div class="traffic-track">
         <div class="traffic-marker" style="left:${markerPct.toFixed(0)}%;"></div>
@@ -675,7 +676,6 @@ function renderStatsAndFilters() {
       <div class="traffic-bottom" style="flex-wrap:wrap;gap:4px 8px;">
         ${ivText ? `<span>${ivText}</span>` : ''}
         <span>🏁 Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
-        <button id="btnRefreshEta" class="btn-refresh-eta" type="button" style="margin-left:auto;" title="Пересчитать на текущее время">🔄 Обновить</button>
       </div>
     `;
     const btnRefreshEta = document.getElementById('btnRefreshEta');
@@ -1013,13 +1013,34 @@ function buildPopupElement(stop) {
       ? `<button type="button" class="btn-mark-done" data-mark-all-stop="${stop.id}" style="width:100%;margin-top:8px;background:#eff6ff !important;color:#1d4ed8 !important;border-color:#93c5fd !important;">✓ Доставить все (${undoneCount})</button>`
       : '';
   const smsOrder = stop.orders.find((o) => o.phone);
+  const navSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>';
+  const smsSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  const pinSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
+  const cancelSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  const searchSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+
   const smsActionHtml = smsOrder
     ? `<a href="${buildSmsHref(
         smsOrder.phone,
         stop,
         smsOrder
-      )}" class="popup-sms-btn" title="Отправить СМС с ориентировочным временем"><span class="pa-ico">💬</span><span class="pa-lbl">СМС</span></a>`
+      )}" class="popup-sms-btn" title="Отправить СМС с ориентировочным временем"><span class="pa-ico">${smsSvg}</span><span class="pa-lbl">СМС</span></a>`
     : '';
+
+  const renderMoveSlotHtml = (picking) =>
+    picking
+      ? `<div class="popup-pick-split" data-pick-slot>
+          <button type="button" class="popup-split-cancel" data-cancel-pick-stop="${stop.id}" title="Отменить перенос"><span class="pa-ico">${cancelSvg}</span></button>
+          <button type="button" class="popup-split-search" data-search-pick-stop="${stop.id}" title="Найти адрес на карте"><span class="pa-ico">${searchSvg}</span></button>
+        </div>`
+      : `<div class="popup-pick-single" data-pick-slot>
+          <button type="button" data-pick-stop="${stop.id}"><span class="pa-ico">${pinSvg}</span><span class="pa-lbl">Переместить</span></button>
+        </div>`;
 
   const isPickingThis = state.pickingStopId === stop.id;
   div.innerHTML = `
@@ -1028,9 +1049,9 @@ function buildPopupElement(stop) {
     <div class="popup-orders">${ordersHtml}</div>
     ${markAllBtnHtml}
     <div class="popup-actions">
-      <a href="${navUrl}" target="_blank" rel="noopener"><span class="pa-ico">🧭</span><span class="pa-lbl">Навигатор</span></a>
+      <a href="${navUrl}" target="_blank" rel="noopener"><span class="pa-ico">${navSvg}</span><span class="pa-lbl">Навигатор</span></a>
       ${smsActionHtml}
-      <button type="button" class="${isPickingThis ? 'popup-cancel-pick-btn' : ''}" data-pick-stop="${stop.id}"><span class="pa-ico">${isPickingThis ? '✕' : '📍'}</span><span class="pa-lbl">${isPickingThis ? 'Отменить' : 'Переместить'}</span></button>
+      ${renderMoveSlotHtml(isPickingThis)}
     </div>
   `;
 
@@ -1053,22 +1074,47 @@ function buildPopupElement(stop) {
     });
   }
 
-  const pickBtn = div.querySelector('[data-pick-stop]');
-  if (pickBtn) {
-    pickBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const targetStopId = pickBtn.dataset.pickStop;
-      if (state.pickingStopId === targetStopId) {
+  const bindMoveSlotHandlers = () => {
+    const pickBtn = div.querySelector('[data-pick-stop]');
+    if (pickBtn) {
+      pickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startPickOnMap(pickBtn.dataset.pickStop, true);
+        const slot = div.querySelector('[data-pick-slot]');
+        if (slot) {
+          slot.outerHTML = renderMoveSlotHtml(true);
+          bindMoveSlotHandlers();
+        }
+      });
+    }
+    const cancelPickBtn = div.querySelector('[data-cancel-pick-stop]');
+    if (cancelPickBtn) {
+      cancelPickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
         cancelPickOnMap();
-        pickBtn.classList.remove('popup-cancel-pick-btn');
-        pickBtn.innerHTML = '<span class="pa-ico">📍</span><span class="pa-lbl">Переместить</span>';
-      } else {
-        startPickOnMap(targetStopId, true);
-        pickBtn.classList.add('popup-cancel-pick-btn');
-        pickBtn.innerHTML = '<span class="pa-ico">✕</span><span class="pa-lbl">Отменить</span>';
-      }
-    });
-  }
+        const slot = div.querySelector('[data-pick-slot]');
+        if (slot) {
+          slot.outerHTML = renderMoveSlotHtml(false);
+          bindMoveSlotHandlers();
+        }
+      });
+    }
+    const searchPickBtn = div.querySelector('[data-search-pick-stop]');
+    if (searchPickBtn) {
+      searchPickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (map) map.closePopup();
+        if (els.mapSearchBox) {
+          els.mapSearchBox.classList.remove('hidden');
+          if (els.mapSearchInput) {
+            els.mapSearchInput.value = '';
+            els.mapSearchInput.focus();
+          }
+        }
+      });
+    }
+  };
+  bindMoveSlotHandlers();
 
   return div;
 }
@@ -1714,7 +1760,7 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.082',
+  version: 'v 0.084',
   changes: [
     '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре теперь можно выбрать сразу 2–3 нужных интервала одновременно.',
     '<strong>Минималистичные иконки навигации:</strong> обновлённые векторные иконки «Карта», «Маршрут» и «Районы» в нижней панели.',

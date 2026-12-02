@@ -792,15 +792,49 @@ html, body {
   color: #15803d;
 }
 
-.popup-actions button.popup-cancel-pick-btn {
+.popup-pick-single,
+.popup-pick-split {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  height: 50px;
+}
+
+.popup-pick-split {
+  gap: 5px;
+}
+
+.popup-pick-single button,
+.popup-pick-split button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 50px;
+}
+
+.popup-actions button.popup-split-cancel {
   background: #fef2f2;
   border-color: #fca5a5;
   color: #dc2626;
 }
 
+.popup-actions button.popup-split-search {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #2563eb;
+}
+
 .popup-actions .pa-ico {
   font-size: 15px;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.popup-actions .pa-ico svg {
+  width: 18px;
+  height: 18px;
+  display: block;
 }
 
 .popup-actions .pa-lbl {
