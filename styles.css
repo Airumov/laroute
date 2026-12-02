@@ -1681,6 +1681,12 @@ html, body {
   display: none !important;
 }
 
+.nav-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
 .stat-learner {
   border: 1px solid #bfdbfe;
   background: #eff6ff;

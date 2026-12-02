@@ -31,7 +31,7 @@
         <div class="brand">
           <span class="brand-icon" aria-hidden="true">📍</span>
           <div>
-            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.081</span></h1>
+            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.082</span></h1>
             <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
           </div>
         </div>
@@ -171,15 +171,36 @@
     <!-- Bottom Tab Navigation (Mobile-first) -->
     <nav id="bottomNav" class="bottom-nav hidden" aria-label="Разделы">
       <button class="nav-tab active" data-tab="map" type="button">
-        <span class="nav-icon">🗺️</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+            <line x1="9" y1="3" x2="9" y2="18" />
+            <line x1="15" y1="6" x2="15" y2="21" />
+          </svg>
+        </span>
         <span class="nav-label">Карта</span>
       </button>
       <button class="nav-tab" data-tab="list" type="button">
-        <span class="nav-icon">📋</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="19" r="3" />
+            <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+            <circle cx="18" cy="5" r="3" />
+          </svg>
+        </span>
         <span class="nav-label">Маршрут</span>
       </button>
       <button class="nav-tab" data-tab="analytics" type="button">
-        <span class="nav-icon">⚠️</span>
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="4" />
+            <line x1="12" y1="3" x2="12" y2="5" />
+            <line x1="12" y1="19" x2="12" y2="21" />
+            <line x1="3" y1="12" x2="5" y2="12" />
+            <line x1="19" y1="12" x2="21" y2="12" />
+          </svg>
+        </span>
         <span class="nav-label">Районы <span id="outlierBadge" class="nav-badge hidden">0</span></span>
       </button>
     </nav>

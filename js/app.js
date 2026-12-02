@@ -53,7 +53,8 @@ const state = {
   intervalColors: {},
   analysis: { center: null, totalRouteKm: 0, firstStopKm: 0, returnKm: 0, outliersCount: 0, geocodedCount: 0, logisticsTips: [] },
   activeTab: 'map',
-  activeFilter: 'all', // 'all' | 'outlier' | 'priority' | 'undone' | interval string
+  activeFilter: 'all', // 'all' | 'outlier' | 'priority' | 'undone'
+  selectedIntervals: new Set(),
   searchQuery: '',
   sortBy: 'recommended',
   showRouteLine: false,
@@ -356,6 +357,8 @@ function markAllStopOrdersDone(stopId) {
 function resetAllDoneOrders() {
   state.doneOrders.clear();
   state.lastDelivered = null;
+  state.selectedIntervals.clear();
+  state.activeFilter = 'all';
   saveDoneOrders();
   recalculateAnalysis();
   renderAll();
@@ -559,8 +562,8 @@ function getFilteredStops() {
     if (state.activeFilter === 'priority' && !stop.isHighPriority) return false;
     if (state.activeFilter === 'undone' && isStopDone(stop)) return false;
     if (
-      !['all', 'outlier', 'priority', 'undone'].includes(state.activeFilter) &&
-      !stop.intervals.includes(state.activeFilter)
+      state.selectedIntervals.size > 0 &&
+      !stop.intervals.some((iv) => state.selectedIntervals.has(iv))
     ) {
       return false;
     }
@@ -728,14 +731,16 @@ function renderStatsAndFilters() {
   }
 
   const pills = [];
+  const isAllActive = state.activeFilter === 'all' && state.selectedIntervals.size === 0;
   pills.push(
-    `<button class="filter-pill ${state.activeFilter === 'all' ? 'active' : ''}" data-filter="all">Все (${totalStops})</button>`
+    `<button class="filter-pill ${isAllActive ? 'active' : ''}" data-filter="all">Все (${totalStops})</button>`
   );
 
   for (const [interval, color] of Object.entries(state.intervalColors)) {
     const count = state.stops.filter((s) => s.intervals.includes(interval)).length;
+    const isSel = state.selectedIntervals.has(interval);
     pills.push(
-      `<button class="filter-pill ${state.activeFilter === interval ? 'active' : ''}" data-filter="${escapeHtml(
+      `<button class="filter-pill ${isSel ? 'active' : ''}" data-filter="${escapeHtml(
         interval
       )}"><span class="dot" style="background:${color}"></span>${escapeHtml(interval)} (${count})</button>`
     );
@@ -1644,7 +1649,21 @@ if (els.btnCancelLoading) {
 els.filterRow.addEventListener('click', (e) => {
   const pill = e.target.closest('.filter-pill');
   if (!pill) return;
-  state.activeFilter = pill.dataset.filter;
+  const filterVal = pill.dataset.filter;
+  if (filterVal === 'all') {
+    state.activeFilter = 'all';
+    state.selectedIntervals.clear();
+  } else if (['outlier', 'priority', 'undone'].includes(filterVal)) {
+    state.selectedIntervals.clear();
+    state.activeFilter = state.activeFilter === filterVal ? 'all' : filterVal;
+  } else {
+    state.activeFilter = 'all';
+    if (state.selectedIntervals.has(filterVal)) {
+      state.selectedIntervals.delete(filterVal);
+    } else {
+      state.selectedIntervals.add(filterVal);
+    }
+  }
   renderAll();
 });
 
@@ -1695,13 +1714,12 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.081',
+  version: 'v 0.082',
   changes: [
-    '<strong>Умное время в СМС 💬:</strong> вместо точной минуты теперь подставляется удобный 20-минутный коридор с округлением вверх (например, «с 09:40 до 10:00»).',
-    '<strong>Удобная карточка на смартфонах:</strong> при большом числе заказов на адресе список прокручивается внутри карточки, а кнопки «Доставить все», «Навигатор», «СМС» и «Переместить» всегда видны и не уезжают за экран.',
-    '<strong>Полевое обучение скорости 🧠:</strong> приложение учится вашей реальной скорости по кнопке «Доставить» (с защитой от случайных нажатий и проверкой GPS).',
-    '<strong>Чистый экран при открытой карточке:</strong> кнопки карты (кроме «🔍 Поиск») и легенда скрываются, пока открыта карточка маркера.',
-    '<strong>Поиск и перенос точек:</strong> кнопка «🔍 Поиск» на карте и защита от случайного нажатия «📍 Переместить» (переключается в «✕ Отменить»).'
+    '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре теперь можно выбрать сразу 2–3 нужных интервала одновременно.',
+    '<strong>Минималистичные иконки навигации:</strong> обновлённые векторные иконки «Карта», «Маршрут» и «Районы» в нижней панели.',
+    '<strong>Умное время в СМС 💬:</strong> вместо точной минуты подставляется 20-минутный коридор с округлением вверх (например, «с 09:40 до 10:00»).',
+    '<strong>Удобная карточка на смартфонах:</strong> список заказов прокручивается внутри карточки, а кнопки действий всегда видны.'
   ]
 };
 
