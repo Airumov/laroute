@@ -1,0 +1,553 @@
+// Address normalization and hybrid geocoding:
+// 1) Instant local offline database for Perm & Kondratovo (44,995 houses)
+// 2) Online fallback (ArcGIS -> Nominatim) for rare/new buildings
+
+const CACHE_KEY = 'routemap_geo_cache_v12';
+const MANUAL_CACHE_KEY = 'routemap_manual_geo_v1';
+const CITY_CACHE_KEY = 'routemap_city_bounds_v3';
+
+// User-defined delivery zone polygon (Perm + Kondratovo + Gayva + Lyovshino + Zakamsk)
+const DELIVERY_ZONE_POLYGON = [
+  [58.148, 56.375],
+  [58.142, 56.425],
+  [58.080, 56.440],
+  [58.020, 56.435],
+  [57.965, 56.410],
+  [57.940, 56.380],
+  [57.938, 56.280],
+  [57.942, 56.185],
+  [57.962, 56.135],
+  [57.972, 56.085],
+  [58.005, 56.085],
+  [58.015, 55.980],
+  [57.992, 55.920],
+  [58.005, 55.885],
+  [58.030, 55.895],
+  [58.058, 55.990],
+  [58.062, 56.120],
+  [58.075, 56.245],
+  [58.130, 56.285]
+];
+
+function isPointInDeliveryZone(lat, lng) {
+  let inside = false;
+  for (let i = 0, j = DELIVERY_ZONE_POLYGON.length - 1; i < DELIVERY_ZONE_POLYGON.length; j = i++) {
+    const [yi, xi] = DELIVERY_ZONE_POLYGON[i];
+    const [yj, xj] = DELIVERY_ZONE_POLYGON[j];
+    if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+let localDbPromise = null;
+
+function normalizeStreetKey(s) {
+  return (s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/(^|[\s,])(улица|ул\.?|переулок|пер\.?|проспект|пр-кт\.?|пр\.?|бульвар|б-р\.?|шоссе|ш\.?|проезд)(?=[\s,]|$)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function getLocalDb() {
+  if (!localDbPromise) {
+    localDbPromise = fetch('./data/perm_addresses.json')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw) => {
+        if (!raw) return null;
+        // Build fast lookup with ё->е normalized keys
+        const byKey = new Map();
+        for (const [k, houses] of Object.entries(raw)) {
+          const normK = k.toLowerCase().replace(/ё/g, 'е');
+          byKey.set(normK, houses);
+        }
+        return byKey;
+      })
+      .catch(() => null);
+  }
+  return localDbPromise;
+}
+
+function findHouseInMap(houses, targetHouse) {
+  if (!houses || !targetHouse) return null;
+  const h = normalizeHouse(targetHouse);
+  if (houses[h]) return { lat: houses[h][0], lng: houses[h][1], isExact: true };
+
+  // Try slash/korpus variants: 12/4 <-> 12к4, 3к2 <-> 3/2
+  const variants = [
+    h.replace(/\//g, 'к'),
+    h.replace(/к/g, '/'),
+    h.replace(/^(\d+).*$/, '$1') // base number as last resort on exact street
+  ];
+  for (let i = 0; i < variants.length; i++) {
+    const v = variants[i];
+    if (v && houses[v]) {
+      return { lat: houses[v][0], lng: houses[v][1], isExact: i < 2 };
+    }
+  }
+  return null;
+}
+
+function getStreetCenterFromMap(houses) {
+  const pts = Object.values(houses || {});
+  if (!pts.length) return null;
+  const mid = pts[Math.floor(pts.length / 2)];
+  return { lat: mid[0], lng: mid[1], isExact: false };
+}
+
+async function lookupLocalDb(rawAddress, mainCity) {
+  const db = await getLocalDb();
+  if (!db) return null;
+
+  const clean = normalizeAddressForGrouping(rawAddress);
+  const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
+  const cityRaw = (parts[0] || mainCity || '').toLowerCase().replace(/ё/g, 'е').replace(/^деревня\s+|^село\s+/i, '').trim();
+  const streetPart = parts[1] || '';
+  const housePart = parts[2] || '';
+  const streetKey = normalizeStreetKey(streetPart);
+  if (!streetKey) return null;
+
+  const candidateKeys = [];
+  if (cityRaw && cityRaw !== 'пермь') {
+    candidateKeys.push(`${cityRaw}|${streetKey}`);
+  }
+  candidateKeys.push(streetKey);
+
+  let fallbackStreet = null;
+
+  // 1. Direct key lookup across all candidate keys (check exact house in ALL before falling back)
+  for (const k of candidateKeys) {
+    const houses = db.get(k);
+    if (houses) {
+      const hit = findHouseInMap(houses, housePart);
+      if (hit) return hit;
+      if (!fallbackStreet) fallbackStreet = getStreetCenterFromMap(houses);
+    }
+  }
+
+  // 2. Token-based street lookup ONLY if Step 1 didn't find the exact street key
+  // (prevents "улица Революции" from falling into "Борцов Революции")
+  if (!fallbackStreet) {
+    const tokens = extractStreetTokens(streetPart).map((t) => t.replace(/ё/g, 'е'));
+    if (tokens.length > 0) {
+      for (const [k, houses] of db.entries()) {
+        if (k.includes('|')) {
+          if (!cityRaw || cityRaw === 'пермь' || !k.startsWith(`${cityRaw}|`)) continue;
+        }
+        const bareStreet = k.includes('|') ? k.split('|')[1] : k;
+        const bareWords = bareStreet.split(/\s+/);
+        if (tokens.every((t) => bareWords.some((w) => w === t))) {
+          const hit = findHouseInMap(houses, housePart);
+          if (hit) return hit;
+          if (!fallbackStreet) fallbackStreet = getStreetCenterFromMap(houses);
+        }
+      }
+    }
+  }
+
+  if (fallbackStreet) return { streetFallback: fallbackStreet };
+  return null;
+}
+
+function loadJson(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveJson(key, obj) {
+  try {
+    localStorage.setItem(key, JSON.stringify(obj));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function normalizeAddressForGrouping(rawAddress) {
+  if (!rawAddress) return '';
+  return rawAddress
+    // Strip apartment number and any trailing comment digits after "Кв. 123"
+    .replace(/,?\s*кв\.?\s*\d+.*$/i, '')
+    .replace(/(^|[\s,])г\.\s*/gi, '$1')
+    .replace(/(^|[\s,])ул\.\s*/gi, '$1улица ')
+    .replace(/(^|[\s,])ш\.\s*/gi, '$1шоссе ')
+    .replace(/(^|[\s,])пер\.\s*/gi, '$1переулок ')
+    .replace(/(^|[\s,])пр-кт\.?\s*/gi, '$1проспект ')
+    .replace(/(^|[\s,])б-р\.?\s*/gi, '$1бульвар ')
+    .replace(/(^|[\s,])дом\s+/gi, '$1')
+    // Fix split house numbers like "1 29к2" -> "129к2"
+    .replace(/(^|[\s,])(\d)\s+(\d+[а-яa-z0-9/-]*)(?=[\s,]|$)/gi, '$1$2$3')
+    .replace(/\s+/g, ' ')
+    .replace(/,\s*,/g, ',')
+    .trim();
+}
+
+function detectMainCity(stops) {
+  const counts = new Map();
+  for (const s of stops) {
+    const norm = normalizeAddressForGrouping(s.rawAddress);
+    const firstPart = norm.split(',')[0]?.trim();
+    if (firstPart && firstPart.length >= 3 && !/\d/.test(firstPart)) {
+      counts.set(firstPart, (counts.get(firstPart) || 0) + 1);
+    }
+  }
+  let bestCity = '';
+  let bestCount = 0;
+  for (const [city, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestCity = city;
+      bestCount = count;
+    }
+  }
+  return bestCity;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else if (externalSignal) {
+    externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(new Error('Timeout')), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractStreetTokens(street) {
+  const stopWords = new Set([
+    'улица', 'ул', 'переулок', 'пер', 'проспект', 'пр', 'пр-кт', 'бульвар', 'б-р', 'шоссе', 'проезд', 'имени', 'им'
+  ]);
+  const tokens = (street || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w) && !/^\d+(-?[яй])?$/.test(w));
+
+  return tokens.sort((a, b) => b.length - a.length);
+}
+
+function matchesStreetText(haystack, streetTokens) {
+  if (!streetTokens || streetTokens.length === 0) return true;
+  const lower = (haystack || '').toLowerCase().replace(/ё/g, 'е');
+  const primary = streetTokens[0].replace(/ё/g, 'е');
+  if (!lower.includes(primary)) return false;
+  // Prevent "улица Революции" from matching "улица Борцов Революции"
+  if (primary === 'революции' && !streetTokens.includes('борцов') && lower.includes('борцов революции')) {
+    return false;
+  }
+  return true;
+}
+
+async function getCityCenter(city, signal) {
+  if (!city) return null;
+  const cityCache = loadJson(CITY_CACHE_KEY);
+  if (cityCache[city]) return cityCache[city];
+
+  try {
+    const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(
+      city
+    )}&countryCode=RUS&f=json&maxLocations=1`;
+    const res = await fetchWithTimeout(url, { signal }, 10000);
+    if (res.ok) {
+      const data = await res.json();
+      const cand = data.candidates?.[0];
+      if (cand?.location) {
+        const info = { lat: cand.location.y, lng: cand.location.x };
+        cityCache[city] = info;
+        saveJson(CITY_CACHE_KEY, cityCache);
+        return info;
+      }
+    }
+  } catch {
+    // fallback to Nominatim
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ru&q=${encodeURIComponent(
+      city
+    )}`;
+    const res = await fetchWithTimeout(url, { signal, headers: { Accept: 'application/json' } }, 8000);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        const info = { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+        cityCache[city] = info;
+        saveJson(CITY_CACHE_KEY, cityCache);
+        return info;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+function normalizeHouse(h) {
+  return (h || '')
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/корп\.?|корпус/g, 'к')
+    .replace(/стр\.?|строение/g, 'с');
+}
+
+function addressMatchesHouse(foundAddr, targetHouse) {
+  if (!targetHouse || !foundAddr) return false;
+  const normTarget = normalizeHouse(targetHouse);
+  const tokens = foundAddr
+    .toLowerCase()
+    .split(/[,\s]+/)
+    .map((t) => normalizeHouse(t))
+    .filter(Boolean);
+  return tokens.includes(normTarget);
+}
+
+async function fetchArcGis(query, cityCenter, streetTokens, targetHouse = '', targetCity = '', signal = null) {
+  let url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(
+    query
+  )}&countryCode=RUS&f=json&maxLocations=8`;
+  if (cityCenter) {
+    url += `&location=${cityCenter.lng.toFixed(4)},${cityCenter.lat.toFixed(4)}`;
+  }
+
+  const res = await fetchWithTimeout(url, { signal }, 10000);
+  if (!res.ok) throw new Error(`ArcGIS HTTP ${res.status}`);
+  const data = await res.json();
+  const cityToken = (targetCity || '').toLowerCase().replace(/^деревня\s+|^село\s+/i, '').trim();
+
+  const candidates = (data.candidates || []).filter((cand) => {
+    if (!cand?.location) return false;
+    const lat = cand.location.y;
+    const lng = cand.location.x;
+    if (cityCenter && haversineKm(cityCenter.lat, cityCenter.lng, lat, lng) > 45) return false;
+    const addr = cand.address || '';
+    if (!matchesStreetText(addr, streetTokens)) return false;
+    if (cityToken && !addr.toLowerCase().includes(cityToken)) return false;
+    return true;
+  });
+
+  if (candidates.length === 0) return null;
+
+  // Prefer candidates inside the drawn delivery zone polygon
+  const inZone = candidates.filter((c) => isPointInDeliveryZone(c.location.y, c.location.x));
+  const pool = inZone.length > 0 ? inZone : candidates;
+
+  const exactCand =
+    (targetHouse && pool.find((c) => addressMatchesHouse(c.address, targetHouse))) || pool[0];
+  const isExact = exactCand.score >= 90 && /\d/.test(exactCand.address || '');
+  return { lat: exactCand.location.y, lng: exactCand.location.x, isExact };
+}
+
+async function fetchNominatim(query, cityCenter, streetTokens, signal = null) {
+  let url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=ru&addressdetails=1&q=${encodeURIComponent(
+    query
+  )}`;
+  if (cityCenter) {
+    const padLon = 0.45;
+    const padLat = 0.30;
+    const viewbox = `${(cityCenter.lng - padLon).toFixed(4)},${(cityCenter.lat + padLat).toFixed(4)},${(
+      cityCenter.lng + padLon
+    ).toFixed(4)},${(cityCenter.lat - padLat).toFixed(4)}`;
+    url += `&viewbox=${viewbox}&bounded=1`;
+  }
+
+  const res = await fetchWithTimeout(url, { signal, headers: { Accept: 'application/json' } }, 8000);
+  if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+  const data = await res.json();
+  if (!Array.isArray(data) || data.length === 0) return null;
+
+  for (const item of data) {
+    const lat = parseFloat(item.lat);
+    const lng = parseFloat(item.lon);
+    if (cityCenter && haversineKm(cityCenter.lat, cityCenter.lng, lat, lng) > 45) continue;
+    const road = `${item.address?.road || ''} ${item.display_name || ''}`;
+    if (matchesStreetText(road, streetTokens)) {
+      return { lat, lng, isExact: Boolean(item.address?.house_number) };
+    }
+  }
+  return null;
+}
+
+export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }) {
+  const cache = loadJson(CACHE_KEY);
+  const manualCache = loadJson(MANUAL_CACHE_KEY);
+  const pending = [];
+
+  for (const stop of stops) {
+    if (stop.lat != null && stop.lng != null) continue;
+    const manual = manualCache[stop.normAddress];
+    if (manual && manual.lat != null && manual.lng != null) {
+      stop.lat = manual.lat;
+      stop.lng = manual.lng;
+      stop.geocodeStatus = 'manual';
+      if (onStopGeocoded) onStopGeocoded(stop);
+      continue;
+    }
+    const cached = cache[stop.normAddress];
+    if (cached && cached.lat != null && cached.lng != null) {
+      stop.lat = cached.lat;
+      stop.lng = cached.lng;
+      stop.geocodeStatus = cached.approx ? 'approx' : 'cached';
+      if (onStopGeocoded) onStopGeocoded(stop);
+    } else {
+      pending.push(stop);
+    }
+  }
+
+  const total = pending.length;
+  if (total === 0) {
+    if (onProgress) onProgress(1, 1, 'Все адреса найдены в кэше');
+    return;
+  }
+
+  const mainCity = detectMainCity(stops);
+  if (onProgress && mainCity) {
+    onProgress(0, total, `Определение центра города: ${mainCity}...`);
+  }
+  const cityCenter = await getCityCenter(mainCity, signal);
+
+  for (let i = 0; i < total; i++) {
+    if (signal?.aborted) break;
+    const stop = pending[i];
+    if (onProgress) {
+      onProgress(i, total, `Поиск координат: ${i + 1} из ${total} (${stop.normAddress})`);
+    }
+
+    const clean = normalizeAddressForGrouping(stop.rawAddress);
+    const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
+    const city = parts[0] || mainCity || '';
+    const streetPart = parts[1] || '';
+    const housePart = parts[2] || '';
+    const streetTokens = extractStreetTokens(streetPart);
+
+    const houseQuery = housePart ? `${city}, ${streetPart}, ${housePart}` : clean;
+    const streetQuery = streetPart ? `${city}, ${streetPart}` : clean;
+    let coords = null;
+    let localStreetFallback = null;
+
+    // 0. Instant local offline database (Perm & Kondratovo)
+    const localHit = await lookupLocalDb(stop.rawAddress, mainCity);
+    if (localHit?.lat != null) {
+      coords = localHit;
+    } else if (localHit?.streetFallback) {
+      localStreetFallback = localHit.streetFallback;
+    }
+
+    // 1. Online Primary: ArcGIS World Geocoder (only if not found in local DB)
+    const stopCity = parts[0] || mainCity;
+    if (!coords) {
+      try {
+        coords = await fetchArcGis(houseQuery, cityCenter, streetTokens, housePart, stopCity, signal);
+        if (!coords && streetQuery !== houseQuery) {
+          coords = await fetchArcGis(streetQuery, cityCenter, streetTokens, '', stopCity, signal);
+          if (coords) coords.isExact = false;
+        }
+      } catch {
+        // fallback to Nominatim below
+      }
+    }
+
+    // 2. Fallback: Nominatim or local street center
+    if (!coords && !signal?.aborted) {
+      try {
+        coords = await fetchNominatim(houseQuery, cityCenter, streetTokens, signal);
+        if (!coords && streetQuery !== houseQuery) {
+          await sleep(1200);
+          coords = await fetchNominatim(streetQuery, cityCenter, streetTokens, signal);
+          if (coords) coords.isExact = false;
+        }
+      } catch {
+        // fallback to local street center below
+      }
+      if (!coords && localStreetFallback) {
+        coords = localStreetFallback;
+      }
+      if (!signal?.aborted && i < total - 1 && !localHit?.lat) await sleep(1200);
+    } else if (!coords && localStreetFallback) {
+      coords = localStreetFallback;
+    } else if (!signal?.aborted && i < total - 1 && !localHit?.lat) {
+      await sleep(150);
+    }
+
+    if (coords) {
+      stop.lat = coords.lat;
+      stop.lng = coords.lng;
+      stop.geocodeStatus = coords.isExact ? 'exact' : 'approx';
+      cache[stop.normAddress] = { lat: coords.lat, lng: coords.lng, approx: !coords.isExact };
+      saveJson(CACHE_KEY, cache);
+    } else {
+      stop.geocodeStatus = 'failed';
+    }
+
+    if (onStopGeocoded) onStopGeocoded(stop);
+  }
+
+  if (onProgress) {
+    onProgress(total, total, 'Геокодирование завершено');
+  }
+}
+
+export function setManualCoords(normAddress, lat, lng) {
+  const manualCache = loadJson(MANUAL_CACHE_KEY);
+  manualCache[normAddress] = { lat, lng };
+  saveJson(MANUAL_CACHE_KEY, manualCache);
+  const cache = loadJson(CACHE_KEY);
+  cache[normAddress] = { lat, lng, approx: false };
+  saveJson(CACHE_KEY, cache);
+}
+
+export async function geocodeSingleAddress(rawAddress, hintCity = '') {
+  const localHit = await lookupLocalDb(rawAddress, hintCity);
+  if (localHit?.lat != null) return localHit;
+
+  const clean = normalizeAddressForGrouping(rawAddress);
+  if (!clean) return null;
+
+  const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
+  const city = hintCity || parts[0] || '';
+  const streetPart = parts[1] || '';
+  const housePart = parts[2] || '';
+  const streetTokens = extractStreetTokens(streetPart);
+  const cityCenter = city ? await getCityCenter(city) : null;
+  const houseQuery = housePart ? `${city}, ${streetPart}, ${housePart}` : clean;
+
+  try {
+    const coords = await fetchArcGis(houseQuery, cityCenter, streetTokens, housePart, city);
+    if (coords) return coords;
+  } catch {
+    // fallback to Nominatim
+  }
+
+  try {
+    return await fetchNominatim(houseQuery, cityCenter, streetTokens);
+  } catch {
+    return null;
+  }
+}

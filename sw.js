@@ -1,0 +1,54 @@
+const CACHE_NAME = 'routemap-pwa-v71';
+const ASSETS = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.webmanifest',
+  './icon.svg',
+  './js/app.js',
+  './js/pdfParser.js',
+  './js/geocoder.js',
+  './js/routeAnalyzer.js',
+  './js/osrmRouter.js',
+  './js/demoData.js',
+  './data/perm_addresses.json'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  // Never intercept external APIs (OSM, Nominatim, Photon, OSRM)
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Network-first for app files so Netlify updates apply immediately on phones
+  if (event.request.method === 'GET') {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' })
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request))
+    );
+  }
+});

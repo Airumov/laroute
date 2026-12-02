@@ -1,0 +1,840 @@
+import { normalizeAddressForGrouping } from './geocoder.js';
+
+const INTERVAL_PALETTE = [
+  '#0057ff', // electric blue
+  '#16a34a', // emerald green
+  '#ea580c', // vivid orange
+  '#9333ea', // vivid purple
+  '#e11d48', // rose crimson
+  '#0891b2', // deep cyan
+  '#ca8a04', // deep amber/gold
+  '#db2777', // magenta pink
+  '#4d7c0f', // deep lime/olive
+  '#1e293b', // dark slate
+  '#0f766e', // deep teal
+  '#b45309'  // rust brown
+];
+
+export function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function parseIntervalMinutes(intervalStr) {
+  const match = (intervalStr || '').match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+  if (!match) return { start: 9 * 60, end: 21 * 60, duration: 12 * 60 };
+  const start = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+  const end = parseInt(match[3], 10) * 60 + parseInt(match[4], 10);
+  return { start, end, duration: Math.max(30, end - start) };
+}
+
+export function buildIntervalColorMap(orders) {
+  const unique = [...new Set(orders.map((o) => o.interval || 'Не указан'))];
+  unique.sort((a, b) => {
+    const pa = parseIntervalMinutes(a);
+    const pb = parseIntervalMinutes(b);
+    return pa.start - pb.start || pa.end - pb.end;
+  });
+
+  const map = {};
+  unique.forEach((interval, idx) => {
+    map[interval] = INTERVAL_PALETTE[idx % INTERVAL_PALETTE.length];
+  });
+  return map;
+}
+
+function extractApartmentKey(rawAddress) {
+  const m = (rawAddress || '').match(/(?:кв\.?|квартира|оф\.?|офис)\s*([0-9а-яa-z/-]+)/i);
+  if (!m) return '';
+  const val = m[1].toLowerCase().trim();
+  return val === 'дом' ? '' : val;
+}
+
+export function groupOrdersIntoStops(orders) {
+  const byAddr = new Map();
+
+  for (const order of orders) {
+    const normAddress = normalizeAddressForGrouping(order.address);
+    const aptKey = extractApartmentKey(order.address);
+    const baseKey = normAddress
+      .toLowerCase()
+      .replace(/(^|[\s,])г\.?\s+/g, '$1')
+      .replace(/(^|,)\s*([^,]+?)\s+(улица|шоссе|переулок|проспект|бульвар)\s*(?=,|$)/g, '$1 $3 $2')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const key = aptKey ? `${baseKey}|apt:${aptKey}` : baseKey;
+    if (!byAddr.has(key)) {
+      byAddr.set(key, {
+        id: `stop_${byAddr.size + 1}`,
+        normAddress: aptKey ? `${normAddress}, кв. ${aptKey}` : normAddress || order.address,
+        rawAddress: order.address,
+        lat: order.lat ?? null,
+        lng: order.lng ?? null,
+        geocodeStatus: order.lat != null ? 'preset' : 'pending',
+        orders: []
+      });
+    }
+    const stop = byAddr.get(key);
+    stop.orders.push(order);
+  }
+
+  const stops = [...byAddr.values()];
+  for (const stop of stops) {
+    recomputeStopMetrics(stop);
+  }
+  return stops;
+}
+
+export function recomputeStopMetrics(stop) {
+  const intervals = [...new Set(stop.orders.map((o) => o.interval))];
+  intervals.sort((a, b) => {
+    const pa = parseIntervalMinutes(a);
+    const pb = parseIntervalMinutes(b);
+    // Earliest deadline (end) MUST come first on mixed-interval stops so morning deadlines aren't missed
+    return pa.end - pb.end || pa.start - pb.start || pa.duration - pb.duration;
+  });
+
+  stop.intervals = intervals;
+  stop.primaryInterval = intervals[0] || 'Не указан';
+  stop.hasMixedIntervals = intervals.length > 1;
+  stop.totalPrice = stop.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+  stop.totalQty = stop.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  stop.totalPacks = stop.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  stop.maxDays = Math.max(...stop.orders.map((o) => o.daysOnWarehouse || 0));
+  stop.maxAttempts = Math.max(...stop.orders.map((o) => o.deliveryAttempts || 0));
+  stop.minOrderNum = Math.min(...stop.orders.map((o) => o.num || 9999));
+
+  const timeInfo = parseIntervalMinutes(stop.primaryInterval);
+  let score = 0;
+  const reasons = [];
+
+  if (stop.maxAttempts > 0) {
+    score += 35;
+    reasons.push(`Повторная доставка (${stop.maxAttempts})`);
+  }
+  if (stop.maxDays >= 3) {
+    score += 25;
+    reasons.push(`На складе ${stop.maxDays} дн.`);
+  } else if (stop.maxDays >= 1) {
+    score += 10;
+    reasons.push(`На складе ${stop.maxDays} дн.`);
+  }
+  if (timeInfo.duration <= 4 * 60) {
+    score += 20;
+    reasons.push(`Короткое окно (${Math.round(timeInfo.duration / 60)} ч)`);
+  } else if (timeInfo.duration <= 6 * 60) {
+    score += 12;
+  }
+  if (timeInfo.end <= 15 * 60) {
+    score += 15;
+    reasons.push('До 15:00');
+  }
+  if (stop.totalPrice >= 15000) {
+    score += 10;
+    reasons.push('Высокая стоимость');
+  }
+
+  stop.priorityScore = score;
+  stop.priorityReasons = reasons;
+  stop.isHighPriority = score >= 25;
+}
+
+function median(arr) {
+  if (!arr.length) return 0;
+  const sorted = [...arr].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export function formatMinutesAsTime(totalMin) {
+  if (totalMin == null || !Number.isFinite(totalMin)) return '';
+  const clamped = Math.max(0, Math.round(totalMin));
+  const h = Math.floor(clamped / 60) % 24;
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function analyzeOutliersAndRoute(
+  stops,
+  outlierThresholdKm = 7.0,
+  warehouse = null,
+  returnToWarehouse = false,
+  serviceMinPerOrder = 10,
+  shiftStartMin = 9 * 60,
+  liveState = null
+) {
+  const geocoded = stops.filter((s) => s.lat != null && s.lng != null);
+  if (geocoded.length === 0) {
+    stops.forEach((s, idx) => {
+      s.distFromCenterKm = null;
+      s.distFromWarehouseKm = null;
+      s.nearestNeighborKm = null;
+      s.isOutlier = false;
+      s.recommendedIndex = idx + 1;
+      s.etaMinutes = null;
+      s.etaStatus = 'ok';
+      s.latenessMin = 0;
+    });
+    return {
+      center: null,
+      totalRouteKm: 0,
+      firstStopKm: 0,
+      returnKm: 0,
+      outliersCount: 0,
+      geocodedCount: 0,
+      lateStopsCount: 0,
+      minSlackMin: null,
+      currentIntervalInfo: null,
+      estimatedFinishMinutes: shiftStartMin,
+      warehouseReturnTimeMin: shiftStartMin,
+      logisticsTips: []
+    };
+  }
+
+  const centerLat = median(geocoded.map((s) => s.lat));
+  const centerLng = median(geocoded.map((s) => s.lng));
+
+  for (const s of stops) {
+    if (s.lat == null || s.lng == null) {
+      s.distFromCenterKm = null;
+      s.distFromWarehouseKm = null;
+      s.nearestNeighborKm = null;
+      s.isOutlier = false;
+      continue;
+    }
+    s.distFromCenterKm = haversineKm(centerLat, centerLng, s.lat, s.lng);
+    s.distFromWarehouseKm =
+      warehouse?.lat != null ? haversineKm(warehouse.lat, warehouse.lng, s.lat, s.lng) : null;
+
+    let minNeighbor = Infinity;
+    for (const other of geocoded) {
+      if (other.id === s.id) continue;
+      const d = haversineKm(s.lat, s.lng, other.lat, other.lng);
+      if (d < minNeighbor) minNeighbor = d;
+    }
+    s.nearestNeighborKm = minNeighbor === Infinity ? 0 : minNeighbor;
+    s.isOutlier =
+      s.distFromCenterKm > outlierThresholdKm ||
+      (geocoded.length >= 4 && s.nearestNeighborKm > Math.max(2.2, outlierThresholdKm * 0.75));
+  }
+
+  const wh = warehouse?.lat != null && warehouse?.lng != null ? warehouse : null;
+  const isLive = Boolean(liveState?.anchorStop?.lat != null && liveState?.doneStopIds);
+  const startAnchor = isLive ? liveState.anchorStop : wh;
+  const activeStops = isLive ? stops.filter((s) => !liveState.doneStopIds.has(s.id)) : stops;
+
+  if (isLive) {
+    for (const s of stops) {
+      if (liveState.doneStopIds.has(s.id)) {
+        s.recommendedIndex = null;
+        s.etaMinutes = null;
+        s.etaStatus = 'done';
+        s.latenessMin = 0;
+      }
+    }
+  }
+
+  // Time-window aware route recommendation starting from startAnchor (warehouse or last delivered stop) and ending toward warehouse
+  const startClockMin = isLive ? liveState.startTimeMin : shiftStartMin;
+  const ordered = computeRecommendedOrder(activeStops, startAnchor, wh, startClockMin, serviceMinPerOrder);
+  let totalRouteKm = 0;
+  let firstStopKm = 0;
+  let returnKm = 0;
+  let prev = startAnchor;
+  let lastGeo = null;
+
+  // ETA & fitting-time simulation (~25 km/h city average + serviceMinPerOrder per order, max 20m/stop)
+  const CITY_SPEED_KMH = 25;
+  let currentTime = isLive ? liveState.startTimeMin : shiftStartMin;
+  let lateStopsCount = 0;
+  let minSlackMin = Infinity;
+
+  ordered.forEach((stop, idx) => {
+    stop.recommendedIndex = idx + 1;
+    if (stop.lat != null && stop.lng != null) {
+      let leg = 0;
+      if (prev && prev.lat != null && prev.lng != null) {
+        leg = haversineKm(prev.lat, prev.lng, stop.lat, stop.lng);
+        if (!lastGeo && startAnchor) {
+          firstStopKm = leg;
+        }
+        totalRouteKm += leg;
+      }
+      // Road factor ~1.35x straight-line distance for realistic city travel time
+      const travelMin = (leg * 1.35 / CITY_SPEED_KMH) * 60;
+      const arrival = currentTime + travelMin;
+      const win = parseIntervalMinutes(stop.primaryInterval);
+      const serviceStart = Math.max(arrival, win.start);
+      // Cap total fitting/delivery time per stop at 20 minutes (or 2x base time) even for 3-10 orders
+      const maxStopServiceMin = Math.max(20, serviceMinPerOrder);
+      const serviceDur = Math.min(maxStopServiceMin, Math.max(1, stop.orders.length) * serviceMinPerOrder);
+
+      stop.etaMinutes = Math.round(serviceStart);
+      stop.departureMinutes = Math.round(serviceStart + serviceDur);
+      stop.latenessMin = Math.round(serviceStart - win.end);
+
+      const slack = Math.round(win.end - (serviceStart + serviceDur));
+      if (slack < minSlackMin) minSlackMin = slack;
+
+      if (stop.latenessMin > 0) {
+        stop.etaStatus = 'late';
+        lateStopsCount++;
+      } else if (win.end - serviceStart <= 30) {
+        stop.etaStatus = 'tight';
+      } else {
+        stop.etaStatus = 'ok';
+      }
+
+      currentTime = serviceStart + serviceDur;
+      prev = stop;
+      lastGeo = stop;
+    } else {
+      stop.etaMinutes = null;
+      stop.etaStatus = 'ok';
+      stop.latenessMin = 0;
+    }
+  });
+
+  let warehouseReturnTimeMin = Math.round(currentTime);
+  if (lastGeo && warehouse?.lat != null) {
+    returnKm = haversineKm(lastGeo.lat, lastGeo.lng, warehouse.lat, warehouse.lng);
+    const returnTravelMin = (returnKm * 1.35 / CITY_SPEED_KMH) * 60;
+    warehouseReturnTimeMin = Math.round(currentTime + returnTravelMin);
+    if (returnToWarehouse) {
+      totalRouteKm += returnKm;
+      currentTime += returnTravelMin;
+    }
+  } else if (isLive && ordered.filter((s) => s.lat != null).length === 0 && startAnchor && warehouse?.lat != null) {
+    returnKm = haversineKm(startAnchor.lat, startAnchor.lng, warehouse.lat, warehouse.lng);
+    warehouseReturnTimeMin = Math.round(currentTime + (returnKm * 1.35 / CITY_SPEED_KMH) * 60);
+  }
+
+  const estimatedFinishMinutes = Math.round(currentTime);
+
+  // Compute slack specifically for the current (earliest active) delivery interval
+  let currentIntervalInfo = null;
+  const remainingGeo = ordered.filter((s) => s.lat != null && s.lng != null);
+  if (remainingGeo.length > 0) {
+    const activeInterval = remainingGeo[0].primaryInterval;
+    const intervalStops = remainingGeo.filter((s) => s.primaryInterval === activeInterval);
+    const lastStopInInterval = intervalStops[intervalStops.length - 1];
+    const win = parseIntervalMinutes(activeInterval);
+    const finishMin = lastStopInInterval.departureMinutes ?? lastStopInInterval.etaMinutes;
+    currentIntervalInfo = {
+      interval: activeInterval,
+      remainingCount: intervalStops.length,
+      finishMinutes: finishMin,
+      deadlineMinutes: win.end,
+      slackMin: Math.round(win.end - finishMin)
+    };
+  }
+
+  const logisticsTips = buildLogisticsTips(
+    ordered,
+    warehouse,
+    firstStopKm,
+    returnKm,
+    centerLat,
+    centerLng,
+    lateStopsCount,
+    estimatedFinishMinutes,
+    serviceMinPerOrder
+  );
+
+  return {
+    center: { lat: centerLat, lng: centerLng },
+    totalRouteKm,
+    firstStopKm,
+    returnKm,
+    outliersCount: stops.filter((s) => s.isOutlier).length,
+    geocodedCount: geocoded.length,
+    lateStopsCount,
+    minSlackMin: minSlackMin === Infinity ? null : minSlackMin,
+    currentIntervalInfo,
+    estimatedFinishMinutes,
+    warehouseReturnTimeMin,
+    logisticsTips
+  };
+}
+
+function buildLogisticsTips(
+  ordered,
+  warehouse,
+  firstStopKm,
+  returnKm,
+  centerLat,
+  centerLng,
+  lateStopsCount,
+  estimatedFinishMinutes,
+  serviceMinPerOrder
+) {
+  const tips = [];
+  const geoOrdered = ordered.filter((s) => s.lat != null && s.lng != null);
+  if (geoOrdered.length === 0) return tips;
+
+  if (lateStopsCount > 0) {
+    tips.push(
+      `⏱ Риск опоздания (${serviceMinPerOrder} мин/заказ): ${lateStopsCount} точ. могут не успеть в свой интервал! Ориентировочный финиш ~${formatMinutesAsTime(
+        estimatedFinishMinutes
+      )}.`
+    );
+  } else {
+    tips.push(
+      `✓ По таймингу (${serviceMinPerOrder} мин/заказ): все точки укладываются в свои интервалы, финиш ~${formatMinutesAsTime(
+        estimatedFinishMinutes
+      )}.`
+    );
+  }
+
+  const first = geoOrdered[0];
+  if (warehouse?.lat != null) {
+    const whToCenter = haversineKm(warehouse.lat, warehouse.lng, centerLat, centerLng);
+    tips.push(
+      `Старт со склада: до основного района ~${whToCenter.toFixed(1)} км, до 1-й точки (${first.normAddress}) — ${firstStopKm.toFixed(1)} км.`
+    );
+  } else {
+    tips.push(
+      `Укажите адрес склада во вкладке «Районы», чтобы маршрут строился от утренней точки выезда.`
+    );
+  }
+
+  const morningCount = geoOrdered.filter((s) => parseIntervalMinutes(s.primaryInterval).end <= 15 * 60).length;
+  if (morningCount > 0) {
+    tips.push(
+      `Утренний блок (до 15:00): ${morningCount} точек — выстроены в начале маршрута по ближайшему пути.`
+    );
+  }
+
+  const highPrio = geoOrdered.filter((s) => s.isHighPriority);
+  if (highPrio.length > 0) {
+    tips.push(
+      `Приоритетные точки (${highPrio.length}): повторная доставка или хранение на складе 3+ дней — учтены в порядке объезда.`
+    );
+  }
+
+  const outliers = geoOrdered.filter((s) => s.isOutlier);
+  if (outliers.length > 0) {
+    const names = outliers.slice(0, 2).map((o) => o.normAddress).join('; ');
+    tips.push(
+      `Внимание на выбросы (${outliers.length} точ.): ${names}${outliers.length > 2 ? ' и др.' : ''} — проверьте, не ошибочно ли они попали в этот маршрут.`
+    );
+  }
+
+  if (warehouse?.lat != null && returnKm > 0) {
+    tips.push(`Обратная дорога от последней точки до склада: ~${returnKm.toFixed(1)} км.`);
+  }
+
+  return tips;
+}
+
+function optimizeWave2Opt(startPoint, waveRoute, endPoint = null) {
+  if (waveRoute.length < 2) return waveRoute;
+  const pts = [...waveRoute];
+  const dist = (a, b) => haversineKm(a.lat, a.lng, b.lat, b.lng);
+
+  let improved = true;
+  let guard = 0;
+  while (improved && guard < 60) {
+    improved = false;
+    guard++;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const prev = i === 0 ? startPoint : pts[i - 1];
+      for (let j = i + 1; j < pts.length; j++) {
+        const next = j + 1 < pts.length ? pts[j + 1] : endPoint;
+        if (!prev && !next) continue;
+
+        const before =
+          (prev ? dist(prev, pts[i]) : 0) + (next ? dist(pts[j], next) : 0);
+        const after =
+          (prev ? dist(prev, pts[j]) : 0) + (next ? dist(pts[i], next) : 0);
+
+        if (after + 1e-6 < before) {
+          let l = i;
+          let r = j;
+          while (l < r) {
+            const tmp = pts[l];
+            pts[l] = pts[r];
+            pts[r] = tmp;
+            l++;
+            r--;
+          }
+          improved = true;
+        }
+      }
+    }
+  }
+  return pts;
+}
+
+function pathTotalKm(startPoint, chain, endPoint = null) {
+  let total = 0;
+  let prev = startPoint;
+  for (const s of chain) {
+    if (prev) total += haversineKm(prev.lat, prev.lng, s.lat, s.lng);
+    prev = s;
+  }
+  if (endPoint && prev) {
+    total += haversineKm(prev.lat, prev.lng, endPoint.lat, endPoint.lng);
+  }
+  return total;
+}
+
+function greedyChainFrom(pool, anchor, reverse = false) {
+  const remaining = [...pool];
+  const chain = [];
+  let cur = anchor;
+
+  while (remaining.length > 0) {
+    if (!cur) {
+      remaining.sort((a, b) => b.priorityScore - a.priorityScore);
+      cur = remaining.shift();
+      chain.push(cur);
+      continue;
+    }
+    let bestIdx = 0;
+    let bestEffective = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const s = remaining[i];
+      const d = haversineKm(cur.lat, cur.lng, s.lat, s.lng);
+      const tieBreak = Math.min(0.08, s.priorityScore * 0.001);
+      const eff = d - tieBreak;
+      if (eff < bestEffective) {
+        bestEffective = eff;
+        bestIdx = i;
+      }
+    }
+    cur = remaining.splice(bestIdx, 1)[0];
+    chain.push(cur);
+  }
+
+  return reverse ? chain.reverse() : chain;
+}
+
+function buildNearestChain(pool, startPoint, endPoint = null) {
+  if (pool.length <= 1) return [...pool];
+
+  const candidates = [
+    optimizeWave2Opt(startPoint, greedyChainFrom(pool, startPoint, false), endPoint)
+  ];
+
+  if (endPoint) {
+    // Candidate 2: build backwards from endPoint (warehouse) so final stops naturally approach it
+    candidates.push(
+      optimizeWave2Opt(startPoint, greedyChainFrom(pool, endPoint, true), endPoint)
+    );
+    // Candidate 3: farthest from endPoint first -> closest to endPoint last
+    const farthestFirst = [...pool].sort(
+      (a, b) =>
+        haversineKm(b.lat, b.lng, endPoint.lat, endPoint.lng) -
+        haversineKm(a.lat, a.lng, endPoint.lat, endPoint.lng)
+    );
+    candidates.push(optimizeWave2Opt(startPoint, farthestFirst, endPoint));
+  }
+
+  let best = candidates[0];
+  let bestKm = pathTotalKm(startPoint, best, endPoint);
+  for (let i = 1; i < candidates.length; i++) {
+    const km = pathTotalKm(startPoint, candidates[i], endPoint);
+    if (km < bestKm) {
+      bestKm = km;
+      best = candidates[i];
+    }
+  }
+  return best;
+}
+
+function computeRecommendedOrder(
+  stops,
+  startAnchor = null,
+  endWarehouse = null,
+  startClockMin = 9 * 60,
+  serviceMinPerOrder = 10
+) {
+  const withCoords = stops.filter((s) => s.lat != null && s.lng != null);
+  const withoutCoords = stops.filter((s) => s.lat == null || s.lng == null);
+
+  // Separate narrow/time-bounded intervals (<= 8h) from wide full-day intervals (> 8h, e.g. 09:00-21:00).
+  const narrowGroups = new Map();
+  const waveWide = [];
+
+  for (const s of withCoords) {
+    const t = parseIntervalMinutes(s.primaryInterval);
+    if (t.duration > 8 * 60) {
+      waveWide.push(s);
+    } else {
+      const key = `${t.start}-${t.end}`;
+      if (!narrowGroups.has(key)) {
+        narrowGroups.set(key, { t, stops: [] });
+      }
+      narrowGroups.get(key).stops.push(s);
+    }
+  }
+
+  const orderedNarrowWaves = [...narrowGroups.values()].sort((a, b) => {
+    return a.t.end - b.t.end || a.t.start - b.t.start || a.t.duration - b.t.duration;
+  });
+
+  // Compute overall route centroid so we can tell whether an outlying stop is
+  // on the warehouse entrance side (closer to WH than route centroid -> deliver first)
+  // vs beyond the route centroid (like Kondratovo -> bridge to next interval).
+  const routeCenterLat =
+    withCoords.reduce((sum, s) => sum + s.lat, 0) / Math.max(1, withCoords.length);
+  const routeCenterLng =
+    withCoords.reduce((sum, s) => sum + s.lng, 0) / Math.max(1, withCoords.length);
+  const startToCenterKm =
+    startAnchor?.lat != null
+      ? haversineKm(startAnchor.lat, startAnchor.lng, routeCenterLat, routeCenterLng)
+      : Infinity;
+
+  // Boundary Bridge for outlying districts (>= 3.5 km from center or flagged outlier),
+  // but never defer stops that lie on the warehouse entrance side (closer to WH than route centroid).
+  const deferredToWaveIdx = new Map();
+  for (let wIdx = 0; wIdx < orderedNarrowWaves.length; wIdx++) {
+    const earlyWave = orderedNarrowWaves[wIdx];
+    for (let sIdx = earlyWave.stops.length - 1; sIdx >= 0; sIdx--) {
+      const s = earlyWave.stops[sIdx];
+      if (!s.isOutlier && (s.distFromCenterKm || 0) < 3.5) continue;
+      if (
+        startAnchor?.lat != null &&
+        haversineKm(startAnchor.lat, startAnchor.lng, s.lat, s.lng) < startToCenterKm - 1.0
+      ) {
+        continue;
+      }
+
+      const targetWaveIdx = orderedNarrowWaves.findIndex(
+        (lw, idx) =>
+          idx > wIdx &&
+          lw.t.start <= earlyWave.t.end &&
+          lw.t.start >= earlyWave.t.end - 120 &&
+          lw.stops.some((ls) => haversineKm(s.lat, s.lng, ls.lat, ls.lng) <= 2.5)
+      );
+      if (targetWaveIdx === -1) continue;
+
+      let intermediateStops = 0;
+      for (let k = wIdx + 1; k < targetWaveIdx; k++) {
+        intermediateStops += orderedNarrowWaves[k].stops.length;
+      }
+      if (intermediateStops > 5) continue;
+
+      earlyWave.stops.splice(sIdx, 1);
+      if (!deferredToWaveIdx.has(targetWaveIdx)) {
+        deferredToWaveIdx.set(targetWaveIdx, []);
+      }
+      deferredToWaveIdx.get(targetWaveIdx).push(s);
+    }
+  }
+
+  // Attach any bridged stops to their target wave and mark partner stops
+  const waveQueues = orderedNarrowWaves.map((w, idx) => ({
+    t: w.t,
+    stops: [...w.stops],
+    bridged: deferredToWaveIdx.get(idx) || [],
+    isLastNarrow: idx === orderedNarrowWaves.length - 1
+  }));
+
+  const route = [];
+  const startPt = startAnchor?.lat != null && startAnchor?.lng != null ? startAnchor : null;
+  const wh = endWarehouse?.lat != null && endWarehouse?.lng != null ? endWarehouse : null;
+  let currentPoint = startPt;
+  let simTime = startClockMin;
+  const CITY_SPEED_KMH = 25;
+
+  const advanceClockAndAbsorb = (stop) => {
+    const win = parseIntervalMinutes(stop.primaryInterval);
+    const maxStopServiceMin = Math.max(20, serviceMinPerOrder);
+    const stopServiceDur = Math.min(maxStopServiceMin, Math.max(1, stop.orders.length) * serviceMinPerOrder);
+
+    // Absorb wide-interval stops that lie directly along the way from currentPoint to stop (detour <= 0.45 km)
+    while (route.length > 0 && currentPoint && waveWide.length > 0) {
+      const directKm = haversineKm(currentPoint.lat, currentPoint.lng, stop.lat, stop.lng);
+      let bestWideIdx = -1;
+      let bestWideDist = Infinity;
+
+      for (let i = 0; i < waveWide.length; i++) {
+        const w = waveWide[i];
+        const wWin = parseIntervalMinutes(w.primaryInterval);
+        if (wWin.start > simTime + 15) continue;
+
+        const dToW = haversineKm(currentPoint.lat, currentPoint.lng, w.lat, w.lng);
+        const dWToStop = haversineKm(w.lat, w.lng, stop.lat, stop.lng);
+        const detourKm = dToW + dWToStop - directKm;
+        if (detourKm > 0.45) continue;
+
+        const wLegMin = (dToW * 1.35 / CITY_SPEED_KMH) * 60;
+        const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
+        const wFinish = Math.max(simTime + wLegMin, wWin.start) + wService;
+        const stopLegAfterW = (dWToStop * 1.35 / CITY_SPEED_KMH) * 60;
+        const stopFinishEst = Math.max(wFinish + stopLegAfterW, win.start) + stopServiceDur;
+
+        if (stopFinishEst <= win.end - 15 && dToW < bestWideDist) {
+          bestWideDist = dToW;
+          bestWideIdx = i;
+        }
+      }
+
+      if (bestWideIdx === -1) break;
+      const onWay = waveWide.splice(bestWideIdx, 1)[0];
+      const onWayWin = parseIntervalMinutes(onWay.primaryInterval);
+      const onWayLegMin = (bestWideDist * 1.35 / CITY_SPEED_KMH) * 60;
+      const onWayService = Math.min(maxStopServiceMin, Math.max(1, onWay.orders.length) * serviceMinPerOrder);
+      simTime = Math.max(simTime + onWayLegMin, onWayWin.start) + onWayService;
+      route.push(onWay);
+      currentPoint = onWay;
+    }
+
+    let leg = 0;
+    if (currentPoint) {
+      leg = haversineKm(currentPoint.lat, currentPoint.lng, stop.lat, stop.lng);
+    }
+    const travelMin = (leg * 1.35 / CITY_SPEED_KMH) * 60;
+    const serviceStart = Math.max(simTime + travelMin, win.start);
+    simTime = serviceStart + stopServiceDur;
+    route.push(stop);
+    currentPoint = stop;
+
+    // Absorb wide-interval stop only if virtually at the same spot (<= 0.15 km)
+    if (waveWide.length > 0) {
+      for (let i = waveWide.length - 1; i >= 0; i--) {
+        if (waveWide[i] === stop) continue;
+        if (haversineKm(currentPoint.lat, currentPoint.lng, waveWide[i].lat, waveWide[i].lng) <= 0.15) {
+          const nearby = waveWide.splice(i, 1)[0];
+          route.push(nearby);
+          currentPoint = nearby;
+        }
+      }
+    }
+  };
+
+  const appendPoolOptimized = (pool, endAnchor = null) => {
+    if (pool.length === 0) return;
+    const optimized = buildNearestChain(pool, currentPoint, endAnchor);
+    for (const stop of optimized) {
+      advanceClockAndAbsorb(stop);
+    }
+  };
+
+  // Dynamic wave scheduler:
+  // 1) Never wait idle for a future wave if an open wave has stops.
+  // 2) Even for short upcoming/current windows (e.g. 12:00-13:00), we don't need to arrive at the very start (12:00);
+  //    if we can pick up a nearby open stop along the way and still finish the short window >= 15 min before its deadline, do it!
+  while (waveQueues.some((q) => q.stops.length > 0 || q.bridged.length > 0)) {
+    const activeIdx = waveQueues.findIndex((q) => q.stops.length > 0 || q.bridged.length > 0);
+    const nextWave = waveQueues[activeIdx];
+
+    // Estimate total service + drive time needed to complete nextWave
+    const nextWaveAllStops = [...nextWave.bridged, ...nextWave.stops];
+    const nextWaveServiceMin = nextWaveAllStops.reduce((sum, s) => {
+      const maxStopServiceMin = Math.max(20, serviceMinPerOrder);
+      return sum + Math.min(maxStopServiceMin, Math.max(1, s.orders.length) * serviceMinPerOrder);
+    }, 0);
+
+    // Find an already-open later-deadline wave (e.g. 09:00-14:00)
+    const openWave = waveQueues.find(
+      (q, idx) => idx > activeIdx && q.stops.length > 0 && q.t.start <= simTime + 15
+    );
+
+    if (openWave && nextWaveAllStops.length > 0) {
+      // Pick the nearest stop in openWave
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < openWave.stops.length; i++) {
+        const s = openWave.stops[i];
+        const d = currentPoint ? haversineKm(currentPoint.lat, currentPoint.lng, s.lat, s.lng) : 0;
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      const cand = openWave.stops[bestIdx];
+      const candLegMin = (bestDist * 1.35 / CITY_SPEED_KMH) * 60;
+      const candService = Math.min(Math.max(20, serviceMinPerOrder), Math.max(1, cand.orders.length) * serviceMinPerOrder);
+      const afterCandTime = Math.max(simTime + candLegMin, openWave.t.start) + candService;
+
+      // Estimate time from cand to nearest stop in nextWave
+      let minDistToNext = Infinity;
+      for (const ns of nextWaveAllStops) {
+        const d = haversineKm(cand.lat, cand.lng, ns.lat, ns.lng);
+        if (d < minDistToNext) minDistToNext = d;
+      }
+      const toNextMin = (minDistToNext * 1.35 / CITY_SPEED_KMH) * 60;
+      const nextStart = Math.max(afterCandTime + toNextMin, nextWave.t.start);
+      // Add ~4 min per extra stop inside nextWave for internal hops
+      const nextFinishEst = nextStart + nextWaveServiceMin + Math.max(0, nextWaveAllStops.length - 1) * 4;
+
+      // Estimate distance from currentPoint to nextWave so we only grab openWave stops that are actually on the way
+      let minDistCurrentToNext = Infinity;
+      for (const ns of nextWaveAllStops) {
+        const d = currentPoint ? haversineKm(currentPoint.lat, currentPoint.lng, ns.lat, ns.lng) : 0;
+        if (d < minDistCurrentToNext) minDistCurrentToNext = d;
+      }
+
+      // Take the stop if nextWave hasn't opened yet, OR if cand is closer (on the way) and still leaves >= 15 min buffer before nextWave.t.end
+      if (
+        nextWave.t.start > simTime + 20 ||
+        (bestDist <= minDistCurrentToNext && nextFinishEst <= nextWave.t.end - 15)
+      ) {
+        openWave.stops.splice(bestIdx, 1);
+        advanceClockAndAbsorb(cand);
+        continue;
+      }
+    } else if (nextWave.t.start > simTime + 20) {
+      // Nothing is open right now, and nextWave (e.g. 19:00-20:00) opens later than another wave (e.g. 17:00-21:00):
+      // advance to the earliest-opening wave so we work during 17:00-19:00 instead of waiting idle until 19:00!
+      const earlierStartWaves = waveQueues
+        .filter((q, idx) => idx > activeIdx && q.stops.length > 0 && q.t.start < nextWave.t.start)
+        .sort((a, b) => a.t.start - b.t.start);
+      if (earlierStartWaves.length > 0) {
+        const ew = earlierStartWaves[0];
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < ew.stops.length; i++) {
+          const d = currentPoint ? haversineKm(currentPoint.lat, currentPoint.lng, ew.stops[i].lat, ew.stops[i].lng) : 0;
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        const chosen = ew.stops.splice(bestIdx, 1)[0];
+        advanceClockAndAbsorb(chosen);
+        continue;
+      }
+    }
+
+    // Process nextWave normally (including any boundary-bridged outlier stops)
+    const remainingActive = waveQueues.filter((q) => q.stops.length > 0 || q.bridged.length > 0).length;
+    const isFinalWave = remainingActive === 1;
+
+    if (nextWave.bridged.length > 0) {
+      const bridged = nextWave.bridged.splice(0);
+      appendPoolOptimized(bridged, null);
+      const partnerPool = [];
+      const restPool = [];
+      for (const ws of nextWave.stops) {
+        if (bridged.some((b) => haversineKm(b.lat, b.lng, ws.lat, ws.lng) <= 2.5)) {
+          partnerPool.push(ws);
+        } else {
+          restPool.push(ws);
+        }
+      }
+      nextWave.stops = [];
+      appendPoolOptimized(partnerPool, restPool.length === 0 && isFinalWave ? wh : null);
+      appendPoolOptimized(restPool, isFinalWave ? wh : null);
+    } else {
+      const pool = nextWave.stops.splice(0);
+      appendPoolOptimized(pool, isFinalWave ? wh : null);
+    }
+  }
+
+  // Remaining wide-interval stops also head back toward warehouse
+  appendPoolOptimized(waveWide.splice(0), wh);
+
+  return [...route, ...withoutCoords];
+}
