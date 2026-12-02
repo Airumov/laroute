@@ -31,7 +31,7 @@
         <div class="brand">
           <span class="brand-icon" aria-hidden="true">📍</span>
           <div>
-            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.071</span></h1>
+            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.073</span></h1>
             <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
           </div>
         </div>
@@ -313,6 +313,25 @@
       <div class="guide-footer">
         <button id="btnGuideTryDemo" class="btn btn-secondary" type="button">👀 Попробовать на демо</button>
         <button id="btnGuideOk" class="btn btn-primary" type="button">Всё понятно</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- What's New Modal (shown once per version update) -->
+  <div id="whatsNewModal" class="guide-modal hidden" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
+    <div class="guide-card whats-new-card">
+      <div class="guide-header whats-new-header">
+        <div>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 0.073</span>
+          <h2 id="whatsNewTitle">✨ Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
+        </div>
+        <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="guide-body">
+        <ul id="whatsNewList" class="whats-new-list"></ul>
+      </div>
+      <div class="guide-footer">
+        <button id="btnWhatsNewOk" class="btn btn-primary" type="button">Понятно, поехали!</button>
       </div>
     </div>
   </div>

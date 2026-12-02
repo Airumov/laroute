@@ -169,7 +169,8 @@ export function analyzeOutliersAndRoute(
   returnToWarehouse = false,
   serviceMinPerOrder = 10,
   shiftStartMin = 9 * 60,
-  liveState = null
+  liveState = null,
+  manualOrderMap = null
 ) {
   const geocoded = stops.filter((s) => s.lat != null && s.lng != null);
   if (geocoded.length === 0) {
@@ -245,6 +246,22 @@ export function analyzeOutliersAndRoute(
   // Time-window aware route recommendation starting from startAnchor (warehouse or last delivered stop) and ending toward warehouse
   const startClockMin = isLive ? liveState.startTimeMin : shiftStartMin;
   const ordered = computeRecommendedOrder(activeStops, startAnchor, wh, startClockMin, serviceMinPerOrder);
+
+  if (manualOrderMap && manualOrderMap.size > 0) {
+    const pinned = [];
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const s = ordered[i];
+      if (manualOrderMap.has(s.id)) {
+        pinned.push({ stop: s, targetIdx: Math.max(0, manualOrderMap.get(s.id) - 1) });
+        ordered.splice(i, 1);
+      }
+    }
+    pinned.sort((a, b) => a.targetIdx - b.targetIdx);
+    for (const item of pinned) {
+      const idx = Math.min(ordered.length, item.targetIdx);
+      ordered.splice(idx, 0, item.stop);
+    }
+  }
   let totalRouteKm = 0;
   let firstStopKm = 0;
   let returnKm = 0;
@@ -363,6 +380,71 @@ export function analyzeOutliersAndRoute(
     warehouseReturnTimeMin,
     logisticsTips
   };
+}
+
+export function suggestQueuePositions(stop, stops, warehouse = null) {
+  if (!stop || stop.lat == null || stop.lng == null) return [];
+  const active = stops
+    .filter((s) => s.recommendedIndex != null)
+    .sort((a, b) => a.recommendedIndex - b.recommendedIndex);
+  if (active.length <= 1) return [];
+
+  const win = parseIntervalMinutes(stop.primaryInterval);
+  const others = active.filter((s) => s.id !== stop.id && s.lat != null && s.lng != null);
+  const suggestions = [];
+  const usedIdx = new Set([stop.recommendedIndex]);
+
+  // 1. Best on-the-way position where the stop's interval is open
+  let bestSlotIdx = null;
+  let bestDetour = Infinity;
+  let bestSlotEta = null;
+  for (let i = 0; i <= others.length; i++) {
+    const prev = i === 0 ? warehouse : others[i - 1];
+    const next = i < others.length ? others[i] : warehouse;
+    if (!prev && !next) continue;
+    const estEta =
+      i > 0 && others[i - 1].departureMinutes != null
+        ? others[i - 1].departureMinutes + 5
+        : i < others.length && others[i].etaMinutes != null
+        ? others[i].etaMinutes - 8
+        : win.start;
+    if (estEta < win.start - 15 || estEta > win.end - 10) continue;
+
+    const dPrev = prev && prev.lat != null ? haversineKm(prev.lat, prev.lng, stop.lat, stop.lng) : 0;
+    const dNext = next && next.lat != null ? haversineKm(stop.lat, stop.lng, next.lat, next.lng) : 0;
+    const dDirect =
+      prev && prev.lat != null && next && next.lat != null
+        ? haversineKm(prev.lat, prev.lng, next.lat, next.lng)
+        : 0;
+    const detour = dPrev + dNext - dDirect;
+    if (detour < bestDetour) {
+      bestDetour = detour;
+      bestSlotIdx = i + 1;
+      bestSlotEta = estEta;
+    }
+  }
+  if (bestSlotIdx != null && !usedIdx.has(bestSlotIdx)) {
+    usedIdx.add(bestSlotIdx);
+    const etaHint = bestSlotEta != null ? ` (~${formatMinutesAsTime(bestSlotEta)})` : '';
+    suggestions.push({ index: bestSlotIdx, label: `По пути: №${bestSlotIdx}${etaHint}` });
+  }
+
+  // 2. Earliest feasible position in the active queue
+  const firstOpenPos = active.findIndex((s) => (s.etaMinutes ?? win.start) >= win.start - 15);
+  const earlyIdx = firstOpenPos >= 0 ? firstOpenPos + 1 : 1;
+  if (!usedIdx.has(earlyIdx)) {
+    usedIdx.add(earlyIdx);
+    suggestions.push({ index: earlyIdx, label: `Раньше: №${earlyIdx}` });
+  }
+
+  // 3. End of route (before warehouse)
+  const endIdx = active.length;
+  if (!usedIdx.has(endIdx)) {
+    usedIdx.add(endIdx);
+    suggestions.push({ index: endIdx, label: `В конец: №${endIdx}` });
+  }
+
+  return suggestions.slice(0, 3);
 }
 
 function buildLogisticsTips(
