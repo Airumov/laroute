@@ -1,6 +1,6 @@
 import { haversineKm } from './routeAnalyzer.js';
 
-const LEARNER_STORAGE_KEY = 'laroute_field_learner_v1';
+const LEARNER_STORAGE_KEY = 'laroute_field_learner_v2';
 const MAX_SAMPLES = 30;
 const MIN_SAMPLES_TO_APPLY = 5;
 const DEFAULT_SPEED_KMH = 25;
@@ -38,7 +38,7 @@ export function getLearnedSpeedKmh() {
   const st = loadLearnerState();
   if (st.speeds.length < MIN_SAMPLES_TO_APPLY) return DEFAULT_SPEED_KMH;
   const med = median(st.speeds);
-  return Math.round(Math.max(12, Math.min(45, med)) * 10) / 10;
+  return Math.round(Math.max(18, Math.min(38, med)) * 10) / 10;
 }
 
 export function getLearnerStats() {
@@ -74,7 +74,7 @@ function tryGetSilentPosition() {
  * Records a delivery transition between prevStop and currentStop if it passes
  * anti-spam, physics, and optional GPS-proximity filters.
  */
-export async function recordFieldDelivery(prevStop, currentStop, elapsedMin) {
+export async function recordFieldDelivery(prevStop, currentStop, elapsedMin, serviceMin = 10) {
   if (!prevStop || !currentStop) return { accepted: false, reason: 'no_prev' };
   if (prevStop.id === currentStop.id) return { accepted: false, reason: 'same_stop' };
   if (prevStop.lat == null || currentStop.lat == null) {
@@ -89,14 +89,22 @@ export async function recordFieldDelivery(prevStop, currentStop, elapsedMin) {
     return { accepted: false, reason: 'time_outlier' };
   }
 
-  // 2. Physics speed filter: realistic urban courier speed 5..75 km/h
+  // 2. Adaptive deduction of fitting/handover time so waiting at client isn't counted as slow driving
+  const svc = Number.isFinite(serviceMin) && serviceMin > 0 ? serviceMin : 10;
+  const deductMin = elapsedMin > svc + 2 ? svc : 2.5;
+  const driveMin = elapsedMin - deductMin;
+  if (driveMin < 1.5) {
+    return { accepted: false, reason: 'too_fast_handover' };
+  }
+
+  // 3. Physics speed filter: realistic urban courier driving speed 10..65 km/h
   const straightKm = haversineKm(prevStop.lat, prevStop.lng, currentStop.lat, currentStop.lng);
   if (straightKm < 0.25) {
     return { accepted: false, reason: 'too_close' };
   }
   const roadKm = straightKm * 1.35;
-  const speedKmh = roadKm / (elapsedMin / 60);
-  if (speedKmh < 5 || speedKmh > 75) {
+  const speedKmh = roadKm / (driveMin / 60);
+  if (speedKmh < 10 || speedKmh > 65) {
     const st = loadLearnerState();
     st.rejectedCount += 1;
     saveLearnerState(st);

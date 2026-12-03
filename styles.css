@@ -68,6 +68,10 @@ html, body {
   min-width: 0;
 }
 
+.brand[role="button"] {
+  cursor: pointer;
+}
+
 .brand > div {
   min-width: 0;
   flex: 1;
@@ -1919,4 +1923,55 @@ html, body {
 
 .leaflet-control-attribution {
   display: none !important;
+}
+
+.custom-pin.is-cancelled {
+  background: #94a3b8 !important;
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+.popup-decision-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+
+.popup-decision-row button,
+.btn-stop-restore {
+  flex: 1 1 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.14s ease, filter 0.14s ease, background-color 0.14s ease;
+}
+
+.popup-decision-row button:active,
+.btn-stop-restore:active {
+  transform: scale(0.95);
+}
+
+.btn-stop-cancel {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca !important;
+}
+
+.btn-stop-deliver {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #93c5fd !important;
+}
+
+.btn-stop-restore {
+  width: 100%;
+  margin-top: 8px;
+  flex-shrink: 0;
+  background: #f8fafc;
+  color: #334155;
+  border-color: #cbd5e1 !important;
 }

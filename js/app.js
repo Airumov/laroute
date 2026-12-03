@@ -73,11 +73,13 @@ const state = {
   workMode: 'planning', // 'planning' | 'delivery'
   isDemoRoute: false,
   doneOrders: loadDoneOrders(),
+  cancelledOrders: new Set(),
   geocodeAbort: null
 };
 
 // DOM Elements
 const els = {
+  brandHomeBtn: document.getElementById('brandHomeBtn'),
   pdfInput: document.getElementById('pdfInput'),
   topbarActions: document.getElementById('topbarActions'),
   btnDemoEmpty: document.getElementById('btnDemoEmpty'),
@@ -209,7 +211,7 @@ function cancelPickOnMap() {
 }
 
 function getOrderedWaypoints() {
-  const withCoords = getFilteredStops().filter((s) => s.lat != null && s.lng != null && !isStopDone(s));
+  const withCoords = getFilteredStops().filter((s) => s.lat != null && s.lng != null && !isStopClosed(s));
   const ordered = [...withCoords].sort((a, b) => (a.recommendedIndex || 9999) - (b.recommendedIndex || 9999));
   const pts = [];
   if (state.lastDelivered?.lat != null && state.lastDelivered?.lng != null) {
@@ -276,10 +278,17 @@ function saveDailySession(forcePrimary = false) {
   if (state.isDemoRoute || !state.orders.length) return;
   try {
     const dayKey = getLocalDayKey();
-    const existing = loadDailySession() || { dayKey, primaryRoute: null, progressByRoute: {} };
+    const existing = loadDailySession() || {
+      dayKey,
+      primaryRoute: null,
+      progressByRoute: {},
+      cancelledByRoute: {}
+    };
     const routeKey = getRouteProgressKey(state.meta);
     existing.progressByRoute = existing.progressByRoute || {};
+    existing.cancelledByRoute = existing.cancelledByRoute || {};
     existing.progressByRoute[routeKey] = [...state.doneOrders];
+    existing.cancelledByRoute[routeKey] = [...state.cancelledOrders];
 
     const primaryKey = existing.primaryRoute?.routeKey;
     const primaryHasProgress = primaryKey && (existing.progressByRoute[primaryKey]?.length || 0) > 0;
@@ -370,10 +379,15 @@ function toggleOrderDone(orderId) {
       };
       if (prevDelivered && prevDelivered.stopId !== parentStop.id && prevDelivered.timestampMs) {
         const elapsedMin = (nowMs - prevDelivered.timestampMs) / 60000;
+        const stopServiceMin = Math.min(
+          Math.max(20, state.serviceMinPerOrder),
+          Math.max(1, parentStop.orders?.length || 1) * state.serviceMinPerOrder
+        );
         recordFieldDelivery(
           { id: prevDelivered.stopId, lat: prevDelivered.lat, lng: prevDelivered.lng },
           parentStop,
-          elapsedMin
+          elapsedMin,
+          stopServiceMin
         ).then((res) => {
           if (res.accepted) {
             recalculateAnalysis();
@@ -431,10 +445,15 @@ function markAllStopOrdersDone(stopId) {
     };
     if (prevDelivered && prevDelivered.stopId !== stop.id && prevDelivered.timestampMs) {
       const elapsedMin = (nowMs - prevDelivered.timestampMs) / 60000;
+      const stopServiceMin = Math.min(
+        Math.max(20, state.serviceMinPerOrder),
+        Math.max(1, stop.orders?.length || 1) * state.serviceMinPerOrder
+      );
       recordFieldDelivery(
         { id: prevDelivered.stopId, lat: prevDelivered.lat, lng: prevDelivered.lng },
         stop,
-        elapsedMin
+        elapsedMin,
+        stopServiceMin
       ).then((res) => {
         if (res.accepted) {
           recalculateAnalysis();
@@ -453,6 +472,7 @@ function markAllStopOrdersDone(stopId) {
 
 function resetAllDoneOrders() {
   state.doneOrders.clear();
+  state.cancelledOrders.clear();
   state.lastDelivered = null;
   state.workMode = 'planning';
   state.selectedIntervals.clear();
@@ -468,6 +488,60 @@ function resetAllDoneOrders() {
 
 function isStopDone(stop) {
   return stop.orders.length > 0 && stop.orders.every((o) => state.doneOrders.has(o.orderId));
+}
+
+function isStopCancelled(stop) {
+  return stop.orders.length > 0 && stop.orders.every((o) => state.cancelledOrders.has(o.orderId));
+}
+
+function isStopClosed(stop) {
+  return isStopDone(stop) || isStopCancelled(stop);
+}
+
+function cancelAllStopOrders(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop) return;
+  for (const o of stop.orders) {
+    state.doneOrders.delete(o.orderId);
+    state.cancelledOrders.add(o.orderId);
+  }
+  saveDoneOrders();
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(state.doneOrders.size > 0 || state.cancelledOrders.size > 0);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+function restoreStopToRoute(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop) return;
+  for (const o of stop.orders) {
+    state.doneOrders.delete(o.orderId);
+    state.cancelledOrders.delete(o.orderId);
+  }
+  saveDoneOrders();
+  if (state.lastDelivered && state.lastDelivered.stopId === stop.id) {
+    const fallback = state.stops.find((s) => isStopDone(s) && s.lat != null);
+    if (fallback) {
+      state.lastDelivered.stopId = fallback.id;
+      state.lastDelivered.lat = fallback.lat;
+      state.lastDelivered.lng = fallback.lng;
+      state.lastDelivered.address = fallback.normAddress;
+    } else {
+      state.lastDelivered = null;
+      state.workMode = 'planning';
+    }
+  } else if (state.doneOrders.size === 0) {
+    state.workMode = 'planning';
+  }
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(state.doneOrders.size > 0 || state.cancelledOrders.size > 0);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
 }
 
 function escapeHtml(str) {
@@ -527,7 +601,16 @@ function buildSmsHref(phone, stop, order) {
 }
 
 function recalculateAnalysis() {
-  const doneStopIds = new Set(state.stops.filter((s) => isStopDone(s)).map((s) => s.id));
+  for (const s of state.stops) {
+    if (isStopCancelled(s)) {
+      s.recommendedIndex = null;
+      s.etaMinutes = null;
+      s.etaStatus = 'cancelled';
+      s.isOutlier = false;
+    }
+  }
+  const activeRouteStops = state.stops.filter((s) => !isStopCancelled(s));
+  const doneStopIds = new Set(activeRouteStops.filter((s) => isStopDone(s)).map((s) => s.id));
   const liveState =
     state.lastDelivered && doneStopIds.size > 0
       ? {
@@ -538,7 +621,7 @@ function recalculateAnalysis() {
       : null;
 
   state.analysis = analyzeOutliersAndRoute(
-    state.stops,
+    activeRouteStops,
     state.outlierThresholdKm,
     state.warehouse,
     state.returnToWarehouse,
@@ -616,7 +699,9 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
 
   if (restored) {
     const savedDone = dailySession?.progressByRoute?.[routeKey] || [];
+    const savedCancelled = dailySession?.cancelledByRoute?.[routeKey] || [];
     state.doneOrders = new Set(savedDone);
+    state.cancelledOrders = new Set(savedCancelled);
     state.lastDelivered = restored.lastDelivered || null;
     state.workMode =
       restored.workMode || (state.doneOrders.size > 0 ? 'delivery' : 'planning');
@@ -624,8 +709,12 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
     if (Number.isFinite(restored.serviceMinPerOrder)) state.serviceMinPerOrder = restored.serviceMinPerOrder;
     if (typeof restored.returnToWarehouse === 'boolean') state.returnToWarehouse = restored.returnToWarehouse;
     if (Number.isFinite(restored.outlierThresholdKm)) state.outlierThresholdKm = restored.outlierThresholdKm;
-  } else if (!state.isDemoRoute && dailySession?.progressByRoute?.[routeKey]) {
-    state.doneOrders = new Set(dailySession.progressByRoute[routeKey]);
+  } else if (
+    !state.isDemoRoute &&
+    (dailySession?.progressByRoute?.[routeKey] || dailySession?.cancelledByRoute?.[routeKey])
+  ) {
+    state.doneOrders = new Set(dailySession.progressByRoute?.[routeKey] || []);
+    state.cancelledOrders = new Set(dailySession.cancelledByRoute?.[routeKey] || []);
     state.lastDelivered =
       dailySession.primaryRoute?.routeKey === routeKey
         ? dailySession.primaryRoute.lastDelivered || null
@@ -633,6 +722,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
     state.workMode = state.doneOrders.size > 0 ? 'delivery' : 'planning';
   } else {
     state.doneOrders.clear();
+    state.cancelledOrders.clear();
     state.lastDelivered = null;
     state.workMode = 'planning';
   }
@@ -738,7 +828,7 @@ function getFilteredStops() {
   return state.stops.filter((stop) => {
     if (state.activeFilter === 'outlier' && !stop.isOutlier) return false;
     if (state.activeFilter === 'priority' && !stop.isHighPriority) return false;
-    if (state.activeFilter === 'undone' && isStopDone(stop)) return false;
+    if (state.activeFilter === 'undone' && isStopClosed(stop)) return false;
     if (
       state.selectedIntervals.size > 0 &&
       !stop.intervals.some((iv) => state.selectedIntervals.has(iv))
@@ -910,12 +1000,18 @@ function renderStatsAndFilters() {
   );
 
   for (const [interval, color] of Object.entries(state.intervalColors)) {
-    const count = state.stops.filter((s) => s.intervals.includes(interval)).length;
+    const undoneCount = state.stops.filter(
+      (s) => s.intervals.includes(interval) && !isStopClosed(s)
+    ).length;
+    if (undoneCount === 0) {
+      state.selectedIntervals.delete(interval);
+      continue;
+    }
     const isSel = state.selectedIntervals.has(interval);
     pills.push(
       `<button class="filter-pill ${isSel ? 'active' : ''}" data-filter="${escapeHtml(
         interval
-      )}"><span class="dot" style="background:${color}"></span>${escapeHtml(interval)} (${count})</button>`
+      )}"><span class="dot" style="background:${color}"></span>${escapeHtml(interval)} (${undoneCount})</button>`
     );
   }
 
@@ -1035,10 +1131,16 @@ function renderMap() {
 
       const color = state.intervalColors[stop.primaryInterval] || '#2563eb';
       const done = isStopDone(stop);
+      const cancelled = isStopCancelled(stop);
+      const closed = done || cancelled;
       const label = state.showRouteLine
         ? done
           ? '✓'
+          : cancelled
+          ? '✕'
           : stop.recommendedIndex || ''
+        : cancelled
+        ? '✕'
         : stop.orders.length > 1
         ? stop.orders.length
         : '';
@@ -1054,13 +1156,13 @@ function renderMap() {
           isMultiOrder ? 'is-multi-order' : ''
         } ${stop.isOutlier ? 'is-outlier' : ''} ${
           done ? 'is-done' : ''
-        }" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
+        } ${cancelled ? 'is-cancelled' : ''}" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2]
       });
 
       // Earlier-ending (and shorter) undelivered intervals always render above later ones
-      const zOffset = done ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
+      const zOffset = closed ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
 
       const marker = L.marker([plotLat, plotLng], {
         icon,
@@ -1099,8 +1201,12 @@ function buildPopupElement(stop) {
 
   const badges = [];
   const stopPacks = stop.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
-  if (isStopDone(stop)) {
+  const stopDone = isStopDone(stop);
+  const stopCancelled = isStopCancelled(stop);
+  if (stopDone) {
     badges.push(`<span class="badge badge-success">✓ Доставлен</span>`);
+  } else if (stopCancelled) {
+    badges.push(`<span class="badge badge-danger">✕ Отменён</span>`);
   } else {
     badges.push(`<span class="badge badge-neutral">№${stop.recommendedIndex} по маршруту</span>`);
   }
@@ -1130,9 +1236,10 @@ function buildPopupElement(stop) {
   const ordersHtml = stop.orders
     .map((o) => {
       const done = state.doneOrders.has(o.orderId);
+      const cancelled = state.cancelledOrders.has(o.orderId);
       const col = state.intervalColors[o.interval] || '#2563eb';
       return `
-        <div class="popup-order-item" style="${done ? 'opacity:0.5;' : ''}">
+        <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
           <div><strong>${escapeHtml(o.client)}</strong> · <span style="color:${col};font-weight:700;">${escapeHtml(
         o.interval
       )}</span></div>
@@ -1146,30 +1253,29 @@ function buildPopupElement(stop) {
               ? `<div style="font-size:12.5px;color:#334155;margin-top:3px;">💬 ${escapeHtml(o.comment)}</div>`
               : ''
           }
-          <div style="margin-top:4px;display:flex;gap:8px;align-items:center;">
-            ${
-              o.phone
-                ? `<a href="${cleanPhoneHref(o.phone)}" style="font-size:13px;font-weight:600;color:#2563eb;">📞 ${escapeHtml(
-                    o.phone
-                  )}</a>`
-                : ''
-            }
-            <button type="button" class="btn-mark-done ${done ? 'done-active' : ''}" data-toggle-done="${escapeHtml(
-              o.orderId
-            )}" style="margin-left:auto;">
-              ${done ? '✓ Доставлен' : 'Доставить'}
-            </button>
-          </div>
+          ${
+            o.phone
+              ? `<div style="margin-top:4px;"><a href="${cleanPhoneHref(
+                  o.phone
+                )}" style="font-size:13px;font-weight:600;color:#2563eb;">📞 ${escapeHtml(
+                  o.phone
+                )}</a></div>`
+              : ''
+          }
         </div>
       `;
     })
     .join('');
 
-  const undoneCount = stop.orders.filter((o) => !state.doneOrders.has(o.orderId)).length;
-  const markAllBtnHtml =
-    stop.orders.length > 1 && undoneCount > 0
-      ? `<button type="button" class="btn-mark-done" data-mark-all-stop="${stop.id}" style="width:100%;margin-top:8px;background:#eff6ff !important;color:#1d4ed8 !important;border-color:#93c5fd !important;">✓ Доставить все (${undoneCount})</button>`
-      : '';
+  const decisionBarHtml =
+    stopDone || stopCancelled
+      ? `<button type="button" class="btn-stop-restore" data-restore-stop="${stop.id}">↩ Вернуть в маршрут</button>`
+      : `<div class="popup-decision-row">
+          <button type="button" class="btn-stop-cancel" data-cancel-stop="${stop.id}">✕ Отменить</button>
+          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">✓ Доставить${
+          stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
+        }</button>
+        </div>`;
   const smsOrder = stop.orders.find((o) => o.phone);
   const navSvg =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>';
@@ -1205,7 +1311,7 @@ function buildPopupElement(stop) {
     <div class="popup-address">${escapeHtml(stop.rawAddress)}</div>
     <div class="popup-meta">${badges.join('')}</div>
     <div class="popup-orders">${ordersHtml}</div>
-    ${markAllBtnHtml}
+    ${decisionBarHtml}
     <div class="popup-actions">
       <a href="${navUrl}" target="_blank" rel="noopener"><span class="pa-ico">${navSvg}</span><span class="pa-lbl">Навигатор</span></a>
       ${smsActionHtml}
@@ -1213,21 +1319,32 @@ function buildPopupElement(stop) {
     </div>
   `;
 
-  div.querySelectorAll('[data-toggle-done]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      state.openPopupStopId = null;
-      toggleOrderDone(btn.dataset.toggleDone);
-      map.closePopup();
-    });
-  });
-
   const markAllBtn = div.querySelector('[data-mark-all-stop]');
   if (markAllBtn) {
     markAllBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       state.openPopupStopId = null;
       markAllStopOrdersDone(markAllBtn.dataset.markAllStop);
+      map.closePopup();
+    });
+  }
+
+  const cancelStopBtn = div.querySelector('[data-cancel-stop]');
+  if (cancelStopBtn) {
+    cancelStopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.openPopupStopId = null;
+      cancelAllStopOrders(cancelStopBtn.dataset.cancelStop);
+      map.closePopup();
+    });
+  }
+
+  const restoreStopBtn = div.querySelector('[data-restore-stop]');
+  if (restoreStopBtn) {
+    restoreStopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.openPopupStopId = null;
+      restoreStopToRoute(restoreStopBtn.dataset.restoreStop);
       map.closePopup();
     });
   }
@@ -1329,6 +1446,8 @@ function renderList() {
     filtered
       .map((stop, idx) => {
       const done = isStopDone(stop);
+      const cancelled = isStopCancelled(stop);
+      const closed = done || cancelled;
       const color = state.intervalColors[stop.primaryInterval] || '#2563eb';
       const navUrl =
         stop.lat != null
@@ -1406,11 +1525,11 @@ function renderList() {
         .join('');
 
       return `
-        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${done ? 'is-done' : ''}">
+        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''}">
           <div class="stop-header">
             <div class="stop-title-wrap">
-              <span class="stop-num" style="background:${done ? '#16a34a' : color};">${
-        done ? '✓' : isLoadingMode ? idx + 1 : stop.recommendedIndex
+              <span class="stop-num" style="background:${done ? '#16a34a' : cancelled ? '#94a3b8' : color};">${
+        done ? '✓' : cancelled ? '✕' : isLoadingMode ? idx + 1 : stop.recommendedIndex
       }</span>
               <div>
                 <div class="stop-address">${escapeHtml(stop.rawAddress)}</div>
@@ -1891,6 +2010,38 @@ els.pdfInput.addEventListener('change', async (e) => {
     e.target.value = '';
   }
 });
+
+function goToHomeScreen() {
+  if (els.emptyState && !els.emptyState.classList.contains('hidden')) return;
+  if (state.geocodeAbort) {
+    state.geocodeAbort.abort();
+    state.geocodeAbort = null;
+  }
+  cancelPickOnMap();
+  saveDailySession();
+  els.progressBanner?.classList.add('hidden');
+  hideCenterLoader();
+  els.topbarActions?.classList.add('hidden');
+  els.controlsBar?.classList.add('hidden');
+  els.bottomNav?.classList.add('hidden');
+  els.viewMap?.classList.add('hidden');
+  els.viewList?.classList.add('hidden');
+  els.viewAnalytics?.classList.add('hidden');
+  els.viewSettings?.classList.add('hidden');
+  els.routeMeta.textContent = 'Загрузите PDF маршрутного листа';
+  updateResumeButton();
+  els.emptyState?.classList.remove('hidden');
+}
+
+if (els.brandHomeBtn) {
+  els.brandHomeBtn.addEventListener('click', goToHomeScreen);
+  els.brandHomeBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      goToHomeScreen();
+    }
+  });
+}
 
 const startDemo = () => loadRouteData(DEMO_ROUTE_DATA, true, { isDemo: true });
 els.btnDemoEmpty.addEventListener('click', startDemo);
