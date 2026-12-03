@@ -17,7 +17,9 @@ import {
 } from './routeLearner.js';
 
 const DONE_STORAGE_KEY = 'routemap_done_orders_v1';
+const DAILY_SESSION_KEY = 'routemap_daily_session_v1';
 const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
+const TELEMOST_URL = 'https://telemost.360.yandex.ru/join#e764e875-871e-4332-8ed4-59fa686af5e1';
 const DEFAULT_WAREHOUSE = {
   address: 'Пермь, улица Чкалова, 7к',
   lat: 57.9847,
@@ -68,6 +70,8 @@ const state = {
   osrmRoute: null,
   osrmLoading: false,
   lastDelivered: null,
+  workMode: 'planning', // 'planning' | 'delivery'
+  isDemoRoute: false,
   doneOrders: loadDoneOrders(),
   geocodeAbort: null
 };
@@ -77,6 +81,7 @@ const els = {
   pdfInput: document.getElementById('pdfInput'),
   topbarActions: document.getElementById('topbarActions'),
   btnDemoEmpty: document.getElementById('btnDemoEmpty'),
+  btnResumeRoute: document.getElementById('btnResumeRoute'),
   btnLearnerStatus: document.getElementById('btnLearnerStatus'),
   routeMeta: document.getElementById('routeMeta'),
   progressBanner: document.getElementById('progressBanner'),
@@ -116,9 +121,9 @@ const els = {
   viewMap: document.getElementById('viewMap'),
   viewList: document.getElementById('viewList'),
   viewAnalytics: document.getElementById('viewAnalytics'),
+  viewSettings: document.getElementById('viewSettings'),
   bottomNav: document.getElementById('bottomNav'),
   outlierBadge: document.getElementById('outlierBadge'),
-  mapLegend: document.getElementById('mapLegend'),
   btnToggleRoute: document.getElementById('btnToggleRoute'),
   routeToggleState: document.getElementById('routeToggleState'),
   roadStatsBadge: document.getElementById('roadStatsBadge'),
@@ -129,7 +134,8 @@ const els = {
   searchInput: document.getElementById('searchInput'),
   sortSelect: document.getElementById('sortSelect'),
   stopsList: document.getElementById('stopsList'),
-  analyticsContent: document.getElementById('analyticsContent')
+  analyticsContent: document.getElementById('analyticsContent'),
+  settingsContent: document.getElementById('settingsContent')
 };
 
 // Leaflet Map
@@ -141,9 +147,8 @@ let mapSearchMarker = null;
 
 function initMap() {
   if (map) return;
-  map = L.map('map', { zoomControl: true }).setView([58.0105, 56.2502], 11);
+  map = L.map('map', { zoomControl: true, attributionControl: false }).setView([58.0105, 56.2502], 11);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap',
     maxZoom: 19
   }).addTo(map);
 
@@ -169,6 +174,7 @@ function initMap() {
       cancelPickOnMap();
       recalculateAnalysis();
       renderAll();
+      saveDailySession();
       if (state.showRouteLine) updateRoadRoute();
     }
   });
@@ -237,6 +243,91 @@ async function updateRoadRoute() {
   renderAnalytics();
 }
 
+function getLocalDayKey() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getRouteProgressKey(meta) {
+  const datePart = String(meta?.date || '').trim();
+  const idPart = String(meta?.shiftId || meta?.route || 'default').trim();
+  return `${datePart}|${idPart}`;
+}
+
+function loadDailySession() {
+  try {
+    const raw = localStorage.getItem(DAILY_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.dayKey !== getLocalDayKey()) {
+      localStorage.removeItem(DAILY_SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveDailySession(forcePrimary = false) {
+  if (state.isDemoRoute || !state.orders.length) return;
+  try {
+    const dayKey = getLocalDayKey();
+    const existing = loadDailySession() || { dayKey, primaryRoute: null, progressByRoute: {} };
+    const routeKey = getRouteProgressKey(state.meta);
+    existing.progressByRoute = existing.progressByRoute || {};
+    existing.progressByRoute[routeKey] = [...state.doneOrders];
+
+    const primaryKey = existing.primaryRoute?.routeKey;
+    const primaryHasProgress = primaryKey && (existing.progressByRoute[primaryKey]?.length || 0) > 0;
+    const shouldUpdatePrimary =
+      forcePrimary || !existing.primaryRoute || primaryKey === routeKey || !primaryHasProgress;
+
+    if (shouldUpdatePrimary) {
+      existing.primaryRoute = {
+        routeKey,
+        meta: state.meta,
+        orders: state.orders,
+        stopsCoords: state.stops.map((s) => ({
+          id: s.id,
+          lat: s.lat,
+          lng: s.lng,
+          geocodeStatus: s.geocodeStatus
+        })),
+        workMode: state.workMode,
+        lastDelivered: state.lastDelivered,
+        shiftStartMin: state.shiftStartMin,
+        serviceMinPerOrder: state.serviceMinPerOrder,
+        returnToWarehouse: state.returnToWarehouse,
+        outlierThresholdKm: state.outlierThresholdKm
+      };
+    }
+
+    localStorage.setItem(DAILY_SESSION_KEY, JSON.stringify(existing));
+    updateResumeButton();
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function updateResumeButton() {
+  if (!els.btnResumeRoute) return;
+  const session = loadDailySession();
+  const primary = session?.primaryRoute;
+  if (!primary || !Array.isArray(primary.orders) || !primary.orders.length) {
+    els.btnResumeRoute.classList.add('hidden');
+    return;
+  }
+  const doneList = session.progressByRoute?.[primary.routeKey] || [];
+  const total = primary.orders.length;
+  const labelRoute = primary.meta?.route ? `${primary.meta.route} · ` : '';
+  els.btnResumeRoute.textContent = `▶ Продолжить маршрут (${labelRoute}${doneList.length}/${total})`;
+  els.btnResumeRoute.classList.remove('hidden');
+}
+
 function loadDoneOrders() {
   try {
     return new Set(JSON.parse(localStorage.getItem(DONE_STORAGE_KEY) || '[]'));
@@ -263,6 +354,7 @@ function toggleOrderDone(orderId) {
   saveDoneOrders();
 
   if (!wasDone) {
+    state.workMode = 'delivery';
     const parentStop = state.stops.find((s) => s.orders.some((o) => o.orderId === orderId));
     if (parentStop && isStopDone(parentStop) && parentStop.lat != null && parentStop.lng != null) {
       const prevDelivered = state.lastDelivered;
@@ -294,6 +386,7 @@ function toggleOrderDone(orderId) {
     const stillHasDone = state.stops.some((s) => isStopDone(s) && s.lat != null);
     if (!stillHasDone) {
       state.lastDelivered = null;
+      state.workMode = 'planning';
     } else {
       const lastStop = state.stops.find((s) => s.id === state.lastDelivered.stopId);
       if (!lastStop || !isStopDone(lastStop)) {
@@ -310,6 +403,7 @@ function toggleOrderDone(orderId) {
 
   recalculateAnalysis();
   renderAll();
+  saveDailySession(state.doneOrders.size > 0);
   if (state.showRouteLine) {
     updateRoadRoute();
   }
@@ -321,6 +415,7 @@ function markAllStopOrdersDone(stopId) {
   for (const o of stop.orders) {
     state.doneOrders.add(o.orderId);
   }
+  state.workMode = 'delivery';
   saveDoneOrders();
   if (stop.lat != null && stop.lng != null) {
     const prevDelivered = state.lastDelivered;
@@ -350,6 +445,7 @@ function markAllStopOrdersDone(stopId) {
   }
   recalculateAnalysis();
   renderAll();
+  saveDailySession(true);
   if (state.showRouteLine) {
     updateRoadRoute();
   }
@@ -358,11 +454,13 @@ function markAllStopOrdersDone(stopId) {
 function resetAllDoneOrders() {
   state.doneOrders.clear();
   state.lastDelivered = null;
+  state.workMode = 'planning';
   state.selectedIntervals.clear();
   state.activeFilter = 'all';
   saveDoneOrders();
   recalculateAnalysis();
   renderAll();
+  saveDailySession(false);
   if (state.showRouteLine) {
     updateRoadRoute();
   }
@@ -388,8 +486,31 @@ function cleanPhoneHref(phone) {
   return 'tel:' + String(phone || '').replace(/[^\d+]/g, '');
 }
 
+function getCourierFirstName() {
+  const raw = String(state.meta?.courier || '').trim();
+  if (!raw) return '';
+  const cleaned = raw.replace(/[^a-zA-Zа-яА-ЯёЁ\s-]/g, ' ').trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  // Usually "Фамилия Имя Отчество" -> take 2nd word; if single word -> take 1st
+  return parts.length >= 2 ? parts[1] : parts[0];
+}
+
 function buildSmsHref(phone, stop, order) {
   const digits = String(phone || '').replace(/[^\d+]/g, '');
+  const firstName = getCourierFirstName();
+  const whoText = firstName
+    ? `Это ${firstName}, сотрудник службы доставки lamoda`
+    : `Сотрудник службы доставки lamoda`;
+
+  if (state.workMode === 'planning') {
+    const iv = order?.interval || stop?.primaryInterval || '';
+    const text = iv
+      ? `Здравствуйте. ${whoText}. Завтра запланирована доставка заказа в интервале ${iv}. Заказ актуален?`
+      : `Здравствуйте. ${whoText}. Завтра запланирована доставка заказа. Заказ актуален?`;
+    return `sms:${digits}?body=${encodeURIComponent(text)}`;
+  }
+
   let timePhrase = '';
   if (stop?.etaMinutes != null && Number.isFinite(stop.etaMinutes)) {
     const startMin = Math.ceil(stop.etaMinutes / 5) * 5;
@@ -400,8 +521,8 @@ function buildSmsHref(phone, stop, order) {
     if (fallbackIv) timePhrase = `в интервале ${fallbackIv}`;
   }
   const text = timePhrase
-    ? `Здравствуйте! Торговый представитель приедет к вам ориентировочно ${timePhrase}. Будьте, пожалуйста, на связи.`
-    : `Здравствуйте! Торговый представитель скоро приедет к вам с доставкой. Будьте, пожалуйста, на связи.`;
+    ? `Здравствуйте! ${whoText}. Приеду к вам ориентировочно ${timePhrase}. Будьте, пожалуйста, на связи.`
+    : `Здравствуйте! ${whoText}. Скоро приеду к вам с доставкой. Будьте, пожалуйста, на связи.`;
   return `sms:${digits}?body=${encodeURIComponent(text)}`;
 }
 
@@ -481,21 +602,42 @@ function initSupportToast() {
   }
 }
 
-async function loadRouteData(data, shouldGeocode = true) {
+async function loadRouteData(data, shouldGeocode = true, options = {}) {
   hideSupportToast(0);
   if (state.geocodeAbort) {
     state.geocodeAbort.abort();
     state.geocodeAbort = null;
   }
 
-  // Clear route-specific state so a new PDF completely replaces the previous route
-  const isNewShift =
-    !state.meta?.shiftId || !data.meta?.shiftId || state.meta.shiftId !== data.meta.shiftId;
-  if (isNewShift) {
+  state.isDemoRoute = Boolean(options.isDemo);
+  const restored = options.restoredSession || null;
+  const dailySession = !state.isDemoRoute ? loadDailySession() : null;
+  const routeKey = getRouteProgressKey(data.meta);
+
+  if (restored) {
+    const savedDone = dailySession?.progressByRoute?.[routeKey] || [];
+    state.doneOrders = new Set(savedDone);
+    state.lastDelivered = restored.lastDelivered || null;
+    state.workMode =
+      restored.workMode || (state.doneOrders.size > 0 ? 'delivery' : 'planning');
+    if (Number.isFinite(restored.shiftStartMin)) state.shiftStartMin = restored.shiftStartMin;
+    if (Number.isFinite(restored.serviceMinPerOrder)) state.serviceMinPerOrder = restored.serviceMinPerOrder;
+    if (typeof restored.returnToWarehouse === 'boolean') state.returnToWarehouse = restored.returnToWarehouse;
+    if (Number.isFinite(restored.outlierThresholdKm)) state.outlierThresholdKm = restored.outlierThresholdKm;
+  } else if (!state.isDemoRoute && dailySession?.progressByRoute?.[routeKey]) {
+    state.doneOrders = new Set(dailySession.progressByRoute[routeKey]);
+    state.lastDelivered =
+      dailySession.primaryRoute?.routeKey === routeKey
+        ? dailySession.primaryRoute.lastDelivered || null
+        : null;
+    state.workMode = state.doneOrders.size > 0 ? 'delivery' : 'planning';
+  } else {
     state.doneOrders.clear();
-    saveDoneOrders();
+    state.lastDelivered = null;
+    state.workMode = 'planning';
   }
-  state.lastDelivered = null;
+  saveDoneOrders();
+
   state.osrmRoute = null;
   state.osrmLoading = false;
   state.pickingStopId = null;
@@ -507,6 +649,17 @@ async function loadRouteData(data, shouldGeocode = true) {
   state.orders = data.orders;
   state.intervalColors = buildIntervalColorMap(data.orders);
   state.stops = groupOrdersIntoStops(data.orders);
+  if (restored?.stopsCoords?.length) {
+    const coordMap = new Map(restored.stopsCoords.map((c) => [c.id, c]));
+    for (const s of state.stops) {
+      const saved = coordMap.get(s.id);
+      if (saved && saved.lat != null && saved.lng != null) {
+        s.lat = saved.lat;
+        s.lng = saved.lng;
+        s.geocodeStatus = saved.geocodeStatus || 'ok';
+      }
+    }
+  }
   state.activeFilter = 'all';
   recalculateAnalysis();
 
@@ -519,12 +672,18 @@ async function loadRouteData(data, shouldGeocode = true) {
   renderAll();
   fitMapToStops();
 
-  if (shouldGeocode) {
+  const pendingStops = shouldGeocode
+    ? restored
+      ? state.stops.filter((s) => s.lat == null || s.lng == null)
+      : state.stops
+    : [];
+
+  if (pendingStops.length > 0) {
     const abortCtrl = new AbortController();
     state.geocodeAbort = abortCtrl;
     els.progressBanner.classList.remove('hidden');
     showCenterLoader('Формируем маршрут...', 'Поиск адресов на карте', 20);
-    await geocodeStops(state.stops, {
+    await geocodeStops(pendingStops, {
       signal: abortCtrl.signal,
       onProgress: (done, total, msg) => {
         if (state.geocodeAbort !== abortCtrl) return;
@@ -549,12 +708,29 @@ async function loadRouteData(data, shouldGeocode = true) {
       await updateRoadRoute();
     }
     hideCenterLoader();
+    setTimeout(() => fitMapToStops(), 120);
   } else {
     hideCenterLoader();
+    setTimeout(() => fitMapToStops(), 120);
     if (state.showRouteLine) {
       updateRoadRoute();
     }
   }
+  saveDailySession(Boolean(restored));
+}
+
+async function resumeDailyRoute() {
+  const session = loadDailySession();
+  const primary = session?.primaryRoute;
+  if (!primary || !Array.isArray(primary.orders) || !primary.orders.length) {
+    updateResumeButton();
+    return;
+  }
+  await loadRouteData(
+    { meta: primary.meta, orders: primary.orders },
+    true,
+    { isDemo: false, restoredSession: primary }
+  );
 }
 
 function getFilteredStops() {
@@ -590,6 +766,7 @@ function renderAll() {
   renderMap();
   renderList();
   renderAnalytics();
+  renderSettings();
 }
 
 function renderHeaderMeta() {
@@ -718,7 +895,6 @@ function renderStatsAndFilters() {
   }
 
   const outlierCount = state.stops.filter((s) => s.isOutlier).length;
-  const priorityCount = state.stops.filter((s) => s.isHighPriority).length;
 
   if (outlierCount > 0) {
     els.outlierBadge.textContent = String(outlierCount);
@@ -748,14 +924,6 @@ function renderStatsAndFilters() {
       `<button class="filter-pill outlier-pill ${
         state.activeFilter === 'outlier' ? 'active' : ''
       }" data-filter="outlier">⚠️ Вне района (${outlierCount})</button>`
-    );
-  }
-
-  if (priorityCount > 0) {
-    pills.push(
-      `<button class="filter-pill ${
-        state.activeFilter === 'priority' ? 'active' : ''
-      }" data-filter="priority">🔥 Приоритет (${priorityCount})</button>`
     );
   }
 
@@ -876,12 +1044,15 @@ function renderMap() {
         : '';
       const tInfo = parseIntervalMinutes(stop.primaryInterval);
       const isShortWindow = tInfo.duration <= 90;
-      const baseSize = stop.orders.length > 1 || state.showRouteLine ? 28 : 22;
+      const isMultiOrder = stop.orders.length >= 2;
+      const baseSize = isMultiOrder ? 32 : state.showRouteLine ? 28 : 22;
       const size = isShortWindow ? baseSize + 5 : baseSize;
 
       const icon = L.divIcon({
         className: '',
-        html: `<div class="custom-pin ${isShortWindow ? 'is-short-window' : ''} ${stop.isOutlier ? 'is-outlier' : ''} ${
+        html: `<div class="custom-pin ${isShortWindow ? 'is-short-window' : ''} ${
+          isMultiOrder ? 'is-multi-order' : ''
+        } ${stop.isOutlier ? 'is-outlier' : ''} ${
           done ? 'is-done' : ''
         }" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
         iconSize: [size, size],
@@ -918,20 +1089,6 @@ function renderMap() {
   if (markerToReopen) {
     markerToReopen.openPopup();
   }
-
-  // Update legend
-  const legendItems = Object.entries(state.intervalColors).map(
-    ([interval, color]) =>
-      `<span class="legend-item"><span class="dot" style="background:${color}"></span>${escapeHtml(
-        interval
-      )}</span>`
-  );
-  if (state.analysis.outliersCount > 0) {
-    legendItems.push(
-      `<span class="legend-item"><span class="dot" style="background:#dc2626"></span>Вне района</span>`
-    );
-  }
-  els.mapLegend.innerHTML = legendItems.join('');
 }
 
 function buildPopupElement(stop) {
@@ -941,19 +1098,21 @@ function buildPopupElement(stop) {
   const navUrl = `https://yandex.ru/maps/?pt=${stop.lng},${stop.lat}&z=16&l=map`;
 
   const badges = [];
+  const stopPacks = stop.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
   if (isStopDone(stop)) {
     badges.push(`<span class="badge badge-success">✓ Доставлен</span>`);
   } else {
     badges.push(`<span class="badge badge-neutral">№${stop.recommendedIndex} по маршруту</span>`);
   }
+  badges.push(`<span class="badge badge-neutral">📦 ${stopPacks} пак.</span>`);
   if (stop.etaMinutes != null) {
     const tStr = formatMinutesAsTime(stop.etaMinutes);
     if (stop.etaStatus === 'late') {
-      badges.push(`<span class="badge badge-danger">❗ ~${tStr} (+${stop.latenessMin}м)</span>`);
+      badges.push(`<span class="badge badge-eta badge-danger">❗ ~${tStr} (+${stop.latenessMin}м)</span>`);
     } else if (stop.etaStatus === 'tight') {
-      badges.push(`<span class="badge badge-warning">⏱ ~${tStr} (впритык)</span>`);
+      badges.push(`<span class="badge badge-eta badge-warning">⏱ ~${tStr} (впритык)</span>`);
     } else {
-      badges.push(`<span class="badge badge-success">⏱ ~${tStr}</span>`);
+      badges.push(`<span class="badge badge-eta badge-success">⏱ ~${tStr}</span>`);
     }
   }
   if (stop.isOutlier) {
@@ -977,18 +1136,20 @@ function buildPopupElement(stop) {
           <div><strong>${escapeHtml(o.client)}</strong> · <span style="color:${col};font-weight:700;">${escapeHtml(
         o.interval
       )}</span></div>
-          <div style="font-size:12px;color:#475569;">Заказ ${escapeHtml(o.orderId)} · ${
+          <div style="font-size:13px;color:#475569;margin-top:2px;">Заказ ${escapeHtml(o.orderId)} · ${
         o.packs?.length || 1
-      } пак. · ${o.totalQty} шт · ${formatMoney(o.totalPrice)}</div>
+      } пак. · ${o.totalQty} шт · ${formatMoney(o.totalPrice)}${
+        o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''
+      }</div>
           ${
             o.comment
-              ? `<div style="font-size:11px;color:#334155;margin-top:3px;">💬 ${escapeHtml(o.comment)}</div>`
+              ? `<div style="font-size:12.5px;color:#334155;margin-top:3px;">💬 ${escapeHtml(o.comment)}</div>`
               : ''
           }
           <div style="margin-top:4px;display:flex;gap:8px;align-items:center;">
             ${
               o.phone
-                ? `<a href="${cleanPhoneHref(o.phone)}" style="font-size:12px;font-weight:600;color:#2563eb;">📞 ${escapeHtml(
+                ? `<a href="${cleanPhoneHref(o.phone)}" style="font-size:13px;font-weight:600;color:#2563eb;">📞 ${escapeHtml(
                     o.phone
                   )}</a>`
                 : ''
@@ -1118,12 +1279,16 @@ function buildPopupElement(stop) {
 
 function fitMapToStops() {
   if (!map) return;
-  const coords = state.stops.filter((s) => s.lat != null && s.lng != null).map((s) => [s.lat, s.lng]);
-  if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
-    coords.push([state.warehouse.lat, state.warehouse.lng]);
+  map.invalidateSize(false);
+  const stopCoords = state.stops
+    .filter((s) => s.lat != null && s.lng != null)
+    .map((s) => [s.lat, s.lng]);
+  if (stopCoords.length > 0) {
+    map.fitBounds(stopCoords, { padding: [32, 32], maxZoom: 14 });
+    return;
   }
-  if (coords.length > 0) {
-    map.fitBounds(coords, { padding: [36, 36], maxZoom: 14 });
+  if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
+    map.setView([state.warehouse.lat, state.warehouse.lng], 12);
   }
 }
 
@@ -1180,11 +1345,11 @@ function renderList() {
       if (stop.etaMinutes != null) {
         const tStr = formatMinutesAsTime(stop.etaMinutes);
         if (stop.etaStatus === 'late') {
-          badges.push(`<span class="badge badge-danger">❗ ~${tStr} (+${stop.latenessMin}м)</span>`);
+          badges.push(`<span class="badge badge-eta badge-danger">❗ ~${tStr} (+${stop.latenessMin}м)</span>`);
         } else if (stop.etaStatus === 'tight') {
-          badges.push(`<span class="badge badge-warning">⏱ ~${tStr} (впритык)</span>`);
+          badges.push(`<span class="badge badge-eta badge-warning">⏱ ~${tStr} (впритык)</span>`);
         } else {
-          badges.push(`<span class="badge badge-success">⏱ ~${tStr}</span>`);
+          badges.push(`<span class="badge badge-eta badge-success">⏱ ~${tStr}</span>`);
         }
       }
       if (stop.isOutlier) {
@@ -1388,52 +1553,6 @@ function renderAnalytics() {
 
   els.analyticsContent.innerHTML = `
     <div class="panel-card">
-      <h3>🏭 Постоянный склад (точка старта утром)</h3>
-      <div class="warehouse-form">
-        <input
-          id="warehouseInput"
-          class="search-input"
-          type="text"
-          placeholder="Например: Пермь, ул. Героев Хасана, 105"
-          value="${escapeHtml(state.warehouse?.address || '')}"
-        />
-        <button id="btnSaveWarehouse" class="btn btn-primary" type="button">Сохранить</button>
-        ${
-          state.warehouse
-            ? `<button id="btnClearWarehouse" class="btn-sm" type="button">Сбросить</button>`
-            : ''
-        }
-      </div>
-      <label class="checkbox-row">
-        <input id="chkReturnWarehouse" type="checkbox" ${state.returnToWarehouse ? 'checked' : ''} />
-        <span>Учитывать возврат на склад в конце смены</span>
-      </label>
-      <div class="slider-row" style="margin-bottom:8px;">
-        <label style="font-size:12px;">
-          Выезд:
-          <input id="shiftStartInput" type="time" value="${formatMinutesAsTime(
-            state.shiftStartMin
-          )}" style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
-        </label>
-        <label style="font-size:12px;">
-          На примерку/заказ:
-          <input id="serviceMinInput" type="number" min="1" max="60" value="${
-            state.serviceMinPerOrder
-          }" style="width:54px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" /> мин
-        </label>
-      </div>
-      <div id="warehouseStatus" class="warehouse-status">
-        ${
-          state.warehouse
-            ? `✓ Склад сохранён: <strong>${escapeHtml(state.warehouse.address)}</strong> (${state.warehouse.lat.toFixed(
-                4
-              )}, ${state.warehouse.lng.toFixed(4)})`
-            : 'Склад не задан. Укажите адрес, чтобы строить маршрут от утреннего выезда.'
-        }
-      </div>
-    </div>
-
-    <div class="panel-card">
       <h3>🧭 Рекомендации по маршруту и логистике</h3>
       <ul class="logistics-tips-list">${tipsHtml}</ul>
     </div>
@@ -1560,6 +1679,109 @@ function renderAnalytics() {
     });
   }
 
+  const slider = document.getElementById('outlierSlider');
+  if (slider) {
+    slider.addEventListener('input', (e) => {
+      state.outlierThresholdKm = parseFloat(e.target.value);
+      recalculateAnalysis();
+      renderAll();
+      saveDailySession();
+    });
+  }
+}
+
+function renderSettings() {
+  if (!els.settingsContent) return;
+  const isDelivery = state.workMode === 'delivery';
+  const modePill = isDelivery
+    ? `<span class="mode-pill is-delivery">🚚 Доставка</span>`
+    : `<span class="mode-pill is-planning">📋 Планирование</span>`;
+
+  els.settingsContent.innerHTML = `
+    <div class="panel-card">
+      <h3>
+        <span>⚡ Режим работы и СМС</span>
+        ${modePill}
+      </h3>
+      <p style="font-size:12px;color:#475569;margin-bottom:10px;">
+        ${
+          isDelivery
+            ? 'Сейчас активен режим доставки: в СМС подставляется расчётное время прибытия (коридор 20 мин).'
+            : 'Сейчас активен режим планирования: в СМС отправляется уточнение актуальности заказа на завтра. После первой кнопки «Доставить» режим включится автоматически.'
+        }
+      </p>
+      <button id="btnToggleWorkMode" class="btn-sm" type="button">
+        ${isDelivery ? 'Переключить на «Планирование»' : 'Переключить на «Доставка»'}
+      </button>
+    </div>
+
+    <div class="panel-card">
+      <h3>🏭 Основной склад, выезд и примерка</h3>
+      <div class="warehouse-form">
+        <input
+          id="warehouseInput"
+          class="search-input"
+          type="text"
+          placeholder="Например: Пермь, ул. Героев Хасана, 105"
+          value="${escapeHtml(state.warehouse?.address || '')}"
+        />
+        <button id="btnSaveWarehouse" class="btn btn-primary" type="button">Сохранить</button>
+        ${
+          state.warehouse
+            ? `<button id="btnClearWarehouse" class="btn-sm" type="button">Сбросить</button>`
+            : ''
+        }
+      </div>
+      <label class="checkbox-row">
+        <input id="chkReturnWarehouse" type="checkbox" ${state.returnToWarehouse ? 'checked' : ''} />
+        <span>Учитывать возврат на склад в конце смены</span>
+      </label>
+      <div class="slider-row" style="margin-bottom:8px;">
+        <label style="font-size:12px;">
+          Выезд:
+          <input id="shiftStartInput" type="time" value="${formatMinutesAsTime(
+            state.shiftStartMin
+          )}" style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+        </label>
+        <label style="font-size:12px;">
+          На примерку/заказ:
+          <input id="serviceMinInput" type="number" min="1" max="60" value="${
+            state.serviceMinPerOrder
+          }" style="width:54px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" /> мин
+        </label>
+      </div>
+      <div id="warehouseStatus" class="warehouse-status">
+        ${
+          state.warehouse
+            ? `✓ Склад сохранён: <strong>${escapeHtml(state.warehouse.address)}</strong> (${state.warehouse.lat.toFixed(
+                4
+              )}, ${state.warehouse.lng.toFixed(4)})`
+            : 'Склад не задан. Укажите адрес, чтобы строить маршрут от утреннего выезда.'
+        }
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <h3>📹 Канал команды (Яндекс Телемост)</h3>
+      <a href="${TELEMOST_URL}" target="_blank" rel="noopener" class="btn-telemost">
+        📹 Перейти в Яндекс Телемост
+      </a>
+    </div>
+
+    <div class="support-footer" style="margin-top:4px;border-top:none;padding-top:4px;">
+      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">☕ Поддержать проект</a>
+    </div>
+  `;
+
+  const btnToggleMode = document.getElementById('btnToggleWorkMode');
+  if (btnToggleMode) {
+    btnToggleMode.addEventListener('click', () => {
+      state.workMode = state.workMode === 'delivery' ? 'planning' : 'delivery';
+      renderAll();
+      saveDailySession();
+    });
+  }
+
   const btnSaveWh = document.getElementById('btnSaveWarehouse');
   const whInput = document.getElementById('warehouseInput');
   const whStatus = document.getElementById('warehouseStatus');
@@ -1600,6 +1822,7 @@ function renderAnalytics() {
       state.returnToWarehouse = e.target.checked;
       recalculateAnalysis();
       renderAll();
+      saveDailySession();
     });
   }
 
@@ -1611,6 +1834,7 @@ function renderAnalytics() {
         state.shiftStartMin = h * 60 + m;
         recalculateAnalysis();
         renderAll();
+        saveDailySession();
       }
     });
   }
@@ -1623,16 +1847,8 @@ function renderAnalytics() {
         state.serviceMinPerOrder = val;
         recalculateAnalysis();
         renderAll();
+        saveDailySession();
       }
-    });
-  }
-
-  const slider = document.getElementById('outlierSlider');
-  if (slider) {
-    slider.addEventListener('input', (e) => {
-      state.outlierThresholdKm = parseFloat(e.target.value);
-      recalculateAnalysis();
-      renderAll();
     });
   }
 }
@@ -1642,6 +1858,7 @@ function switchTab(tab) {
   els.viewMap.classList.toggle('hidden', tab !== 'map');
   els.viewList.classList.toggle('hidden', tab !== 'list');
   els.viewAnalytics.classList.toggle('hidden', tab !== 'analytics');
+  els.viewSettings?.classList.toggle('hidden', tab !== 'settings');
 
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
@@ -1675,8 +1892,12 @@ els.pdfInput.addEventListener('change', async (e) => {
   }
 });
 
-const startDemo = () => loadRouteData(DEMO_ROUTE_DATA, true);
+const startDemo = () => loadRouteData(DEMO_ROUTE_DATA, true, { isDemo: true });
 els.btnDemoEmpty.addEventListener('click', startDemo);
+if (els.btnResumeRoute) {
+  els.btnResumeRoute.addEventListener('click', resumeDailyRoute);
+}
+updateResumeButton();
 
 if (els.btnLearnerStatus) {
   els.btnLearnerStatus.addEventListener('click', () => {
@@ -1767,13 +1988,13 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.089',
+  version: 'v 0.090',
   changes: [
-    '<strong>Чистый старт и полировка карты ✨:</strong> убрали дублирующие кнопки из шапки на стартовом экране, выровняли строку статистики по центру и опустили легенду интервалов к самому низу карты.',
-    '<strong>Кнопка 🧠 в шапке маршрута:</strong> в режиме карты кнопка локального обучения темпу переехала в верхнюю панель, а в инфо-строке появилось количество вещей.',
-    '<strong>Отступ под «чёлку» iPhone 📱:</strong> верхняя панель больше не перекрывается статус-баром при установке как приложение на iOS.',
-    '<strong>Плавные анимации:</strong> мягкое появление карточки маркера, тактильный отклик кнопок и плавный переход от стартового экрана к карте.',
-    '<strong>Мультивыбор интервалов:</strong> в верхнем фильтре можно выбрать сразу 2–3 нужных интервала одновременно.'
+    '<strong>Режимы «Планирование» и «Доставка» 💬:</strong> до первого «Доставить» в СМС отправляется уточнение заказа на завтра с именем ТП, а после — расчётное время прибытия.',
+    '<strong>Автосохранение рабочего дня 💾:</strong> прогресс и координаты сохраняются в течение дня — на стартовом экране появилась кнопка «Продолжить маршрут».',
+    '<strong>Новая вкладка «Настройки» ⚙️:</strong> настройки склада, времени выезда и примерки переехали в 4-ю вкладку внизу, туда же добавлена кнопка Яндекс Телемоста.',
+    '<strong>Крупные маркеры и сумма паков 📦:</strong> точки с 2+ заказами стали крупнее, в карточке показывается общее число паков, а с карты убраны лишняя легенда и префикс Leaflet.',
+    '<strong>Улучшения интерфейса и удобства 📱:</strong> поправлен нижний отступ панели на iPhone, увеличен шрифт в карточках (особенно время прибытия) и улучшен фокус карты на районе доставки.'
   ]
 };
 
@@ -1897,6 +2118,7 @@ async function runMapAddressSearch() {
           clearMapSearchMarker();
           recalculateAnalysis();
           renderAll();
+          saveDailySession();
           if (state.showRouteLine) updateRoadRoute();
         });
       }

@@ -120,13 +120,6 @@ export function recomputeStopMetrics(stop) {
     score += 35;
     reasons.push(`Повторная доставка (${stop.maxAttempts})`);
   }
-  if (stop.maxDays >= 3) {
-    score += 25;
-    reasons.push(`На складе ${stop.maxDays} дн.`);
-  } else if (stop.maxDays >= 1) {
-    score += 10;
-    reasons.push(`На складе ${stop.maxDays} дн.`);
-  }
   if (timeInfo.duration <= 4 * 60) {
     score += 20;
     reasons.push(`Короткое окно (${Math.round(timeInfo.duration / 60)} ч)`);
@@ -417,7 +410,7 @@ function buildLogisticsTips(
   const highPrio = geoOrdered.filter((s) => s.isHighPriority);
   if (highPrio.length > 0) {
     tips.push(
-      `Приоритетные точки (${highPrio.length}): повторная доставка или хранение на складе 3+ дней — учтены в порядке объезда.`
+      `Приоритетные точки (${highPrio.length}): короткие окна, утренние интервалы или повторная доставка — учтены в порядке объезда.`
     );
   }
 

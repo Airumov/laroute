@@ -31,7 +31,7 @@
         <div class="brand">
           <span class="brand-icon" aria-hidden="true">📍</span>
           <div>
-            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.089</span></h1>
+            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.090</span></h1>
             <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
           </div>
         </div>
@@ -82,13 +82,16 @@
           <div class="empty-brand-logo" aria-label="laRoute">
             <span class="la-wordmark la-wordmark-hero"><span class="la-prefix">la</span><span class="la-rest">Route</span></span>
           </div>
-          <h2>Карта и анализ маршрута из PDF</h2>
+          <h2>Твой <span class="slogan-accent">support</span> на маршруте</h2>
           <p>
             Загрузите маршрутный лист в формате PDF — приложение локально считает заказы,
             определит интервалы доставки, отметит адреса на карте и выделит заказы,
             выбивающиеся из основного района.
           </p>
           <div class="empty-actions">
+            <button id="btnResumeRoute" class="btn btn-resume btn-lg hidden" type="button">
+              ▶ Продолжить маршрут
+            </button>
             <label class="btn btn-primary btn-lg file-btn" for="pdfInput">
               📄 Выбрать PDF файл
             </label>
@@ -135,8 +138,7 @@
           </button>
         </div>
 
-        <!-- Map Legend -->
-        <div id="mapLegend" class="map-legend"></div>
+        <!-- Map Legend removed: intervals are already shown in top filter -->
       </section>
 
       <!-- List / Route View -->
@@ -163,6 +165,11 @@
       <!-- Analytics / Outliers View -->
       <section id="viewAnalytics" class="view-panel view-scroll hidden">
         <div id="analyticsContent" class="analytics-content"></div>
+      </section>
+
+      <!-- Settings View -->
+      <section id="viewSettings" class="view-panel view-scroll hidden">
+        <div id="settingsContent" class="analytics-content"></div>
       </section>
     </main>
 
@@ -200,6 +207,15 @@
           </svg>
         </span>
         <span class="nav-label">Районы <span id="outlierBadge" class="nav-badge hidden">0</span></span>
+      </button>
+      <button class="nav-tab" data-tab="settings" type="button">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </span>
+        <span class="nav-label">Настройки</span>
       </button>
     </nav>
   </div>
