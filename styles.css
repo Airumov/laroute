@@ -708,6 +708,18 @@ html, body {
   animation: pulse-outlier 1.8s infinite;
 }
 
+/* Клиент, часто переносящий заказы: мягкая янтарная пульсация в режиме планирования */
+.custom-pin.is-reschedule {
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  animation: pulse-reschedule 2.4s infinite;
+}
+
+@keyframes pulse-reschedule {
+  0% { box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
+  60% { box-shadow: 0 0 0 10px rgba(217, 119, 6, 0), 0 2px 8px rgba(0, 0, 0, 0.35); }
+  100% { box-shadow: 0 0 0 10px rgba(217, 119, 6, 0), 0 2px 8px rgba(0, 0, 0, 0.35); }
+}
+
 .custom-pin.is-done {
   opacity: 0.45;
   filter: grayscale(0.5);
@@ -975,6 +987,7 @@ html, body {
 
 .badge-danger { background: var(--danger-bg); color: var(--danger); }
 .badge-warning { background: var(--warning-bg); color: var(--warning); }
+.badge-reschedule { background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; }
 .badge-success { background: var(--success-bg); color: var(--success); }
 .badge-neutral { background: #f1f5f9; color: #334155; }
 

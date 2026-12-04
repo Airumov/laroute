@@ -66,7 +66,36 @@ async function getLocalDb() {
         }
         return byKey;
       })
-      .catch(() => null);
+      .catch(() => null)
+      // Дозагрузка точечного патча домов (улицы/дома, которых не хватает в основной базе)
+      .then(async (byKey) => {
+        if (!byKey) return byKey;
+        try {
+          const res = await fetch('./data/perm_addon.json');
+          if (res.ok) {
+            const addon = await res.json();
+            for (const [street, houses] of Object.entries(addon)) {
+              const key = street.toLowerCase().replace(/ё/g, 'е');
+              const target = byKey.get(key);
+              if (target) {
+                for (const [h, pt] of Object.entries(houses)) {
+                  const normH = h.toLowerCase().replace(/\s+/g, '');
+                  if (!(normH in target)) target[normH] = pt;
+                }
+              } else {
+                const normalized = {};
+                for (const [h, pt] of Object.entries(houses)) {
+                  normalized[h.toLowerCase().replace(/\s+/g, '')] = pt;
+                }
+                byKey.set(key, normalized);
+              }
+            }
+          }
+        } catch {
+          // Патч необязателен — основная база продолжает работать
+        }
+        return byKey;
+      });
   }
   return localDbPromise;
 }
@@ -174,7 +203,7 @@ function sleep(ms) {
 
 export function normalizeAddressForGrouping(rawAddress) {
   if (!rawAddress) return '';
-  return rawAddress
+  const out = rawAddress
     // Strip apartment number and any trailing comment digits after "Кв. 123"
     .replace(/,?\s*кв\.?\s*\d+.*$/i, '')
     .replace(/(^|[\s,])г\.\s*/gi, '$1')
@@ -184,11 +213,20 @@ export function normalizeAddressForGrouping(rawAddress) {
     .replace(/(^|[\s,])пр-кт\.?\s*/gi, '$1проспект ')
     .replace(/(^|[\s,])б-р\.?\s*/gi, '$1бульвар ')
     .replace(/(^|[\s,])дом\s+/gi, '$1')
+    // Унифицируем порядок «Название улица» → «улица Название» — иначе один и тот же дом
+    // с разными написаниями получает разные ключи группировки и разные точки на карте
+    .replace(/(^|,)\s*([^,]+?)\s+(улица|шоссе|переулок|проспект|бульвар|проезд)\s*(?=[,]|$)/gi, '$1 $3 $2')
     // Fix split house numbers like "1 29к2" -> "129к2"
     .replace(/(^|[\s,])(\d)\s+(\d+[а-яa-z0-9/-]*)(?=[\s,]|$)/gi, '$1$2$3')
     .replace(/\s+/g, ' ')
     .replace(/,\s*,/g, ',')
     .trim();
+  // Хвост из чистых чисел после дома — подъезд/этаж, на адрес дома не влияет: «37А, 2, 4» → «37А».
+  // Если сегментов 3 и меньше, последнее число — сам дом, не трогаем
+  const segs = out.split(',').map((s) => s.trim()).filter(Boolean);
+  let keep = segs.length;
+  while (keep > 3 && /^\d+$/.test(segs[keep - 1])) keep--;
+  return segs.slice(0, keep).join(', ');
 }
 
 function detectMainCity(stops) {

@@ -1,18 +1,25 @@
 {
   "name": "laRoute — Анализ PDF доставки",
   "short_name": "laRoute",
-  "description": "Локальное PWA-приложение для разбора маршрутных листов PDF, отображения на карте, выявления выбросов и планирования маршрута.",
-  "start_url": "./index.html",
+  "description": "Локальный анализ PDF-маршрутных листов: карта, интервалы доставки и порядок объезда для курьеров.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
-  "orientation": "any",
   "icons": [
     {
       "src": "icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
     }
   ]
 }

@@ -15,8 +15,14 @@ import {
   recordFieldDelivery,
   resetLearnerStats
 } from './routeLearner.js';
+import {
+  getReschedulePhones,
+  matchStopRescheduleClient,
+  matchOrderReschedulePhone
+} from './rescheduleClients.js';
 
 const DONE_STORAGE_KEY = 'routemap_done_orders_v1';
+const REMOVED_STORAGE_KEY = 'routemap_removed_orders_v1';
 const DAILY_SESSION_KEY = 'routemap_daily_session_v1';
 const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
 const TELEMOST_URL = 'https://telemost.360.yandex.ru/join#e764e875-871e-4332-8ed4-59fa686af5e1';
@@ -71,8 +77,10 @@ const state = {
   osrmLoading: false,
   lastDelivered: null,
   workMode: 'planning', // 'planning' | 'delivery'
+  reschedulePhones: getReschedulePhones(), // телефоны, часто переносящие заказы
   isDemoRoute: false,
   doneOrders: loadDoneOrders(),
+  removedOrders: loadRemovedOrders(),
   cancelledOrders: new Set(),
   geocodeAbort: null
 };
@@ -282,13 +290,16 @@ function saveDailySession(forcePrimary = false) {
       dayKey,
       primaryRoute: null,
       progressByRoute: {},
-      cancelledByRoute: {}
+      cancelledByRoute: {},
+      removedByRoute: {}
     };
     const routeKey = getRouteProgressKey(state.meta);
     existing.progressByRoute = existing.progressByRoute || {};
     existing.cancelledByRoute = existing.cancelledByRoute || {};
+    existing.removedByRoute = existing.removedByRoute || {};
     existing.progressByRoute[routeKey] = [...state.doneOrders];
     existing.cancelledByRoute[routeKey] = [...state.cancelledOrders];
+    existing.removedByRoute[routeKey] = [...state.removedOrders];
 
     const primaryKey = existing.primaryRoute?.routeKey;
     const primaryHasProgress = primaryKey && (existing.progressByRoute[primaryKey]?.length || 0) > 0;
@@ -348,6 +359,24 @@ function loadDoneOrders() {
 function saveDoneOrders() {
   try {
     localStorage.setItem(DONE_STORAGE_KEY, JSON.stringify([...state.doneOrders]));
+  } catch {
+    // ignore
+  }
+}
+
+// Заказы, удалённые из маршрута в режиме планирования (отменены клиентом в ЛК,
+// но в маршрутнике не учтены). Живут день — как done/cancelled.
+function loadRemovedOrders() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(REMOVED_STORAGE_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveRemovedOrders() {
+  try {
+    localStorage.setItem(REMOVED_STORAGE_KEY, JSON.stringify([...state.removedOrders]));
   } catch {
     // ignore
   }
@@ -514,6 +543,32 @@ function cancelAllStopOrders(stopId) {
   }
 }
 
+// Режим планирования: убрать заказы точки с карты и из всех расчётов.
+// Актуально для маршрутников, отстающих от реальности: клиент перенёс/отменил
+// заказ в ЛК, а маршрутник перегенерирован не был.
+function removeStopOrders(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop || !stop.orders.length) return;
+  for (const o of stop.orders) {
+    state.removedOrders.add(o.orderId);
+    state.doneOrders.delete(o.orderId);
+    state.cancelledOrders.delete(o.orderId);
+  }
+  state.orders = state.orders.filter((o) => !state.removedOrders.has(o.orderId));
+  stop.orders = [];
+  state.stops = state.stops.filter((s) => s.orders.length > 0);
+  if (state.openPopupStopId === stop.id) state.openPopupStopId = null;
+  if (state.pickingStopId === stop.id) state.pickingStopId = null;
+  if (state.lastDelivered?.stopId === stop.id) state.lastDelivered = null;
+  saveRemovedOrders();
+  saveDailySession(state.doneOrders.size > 0 || state.cancelledOrders.size > 0);
+  recalculateAnalysis();
+  renderAll();
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
 function restoreStopToRoute(stopId) {
   const stop = state.stops.find((s) => s.id === stopId);
   if (!stop) return;
@@ -608,6 +663,8 @@ function recalculateAnalysis() {
       s.etaStatus = 'cancelled';
       s.isOutlier = false;
     }
+    // Телефон из базы частых переносов — для пульсации маркера и плашки в карточке
+    s.hasReschedulePhone = matchStopRescheduleClient(s, state.reschedulePhones);
   }
   const activeRouteStops = state.stops.filter((s) => !isStopCancelled(s));
   const doneStopIds = new Set(activeRouteStops.filter((s) => isStopDone(s)).map((s) => s.id));
@@ -702,6 +759,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
     const savedCancelled = dailySession?.cancelledByRoute?.[routeKey] || [];
     state.doneOrders = new Set(savedDone);
     state.cancelledOrders = new Set(savedCancelled);
+    state.removedOrders = new Set(dailySession?.removedByRoute?.[routeKey] || []);
     state.lastDelivered = restored.lastDelivered || null;
     state.workMode =
       restored.workMode || (state.doneOrders.size > 0 ? 'delivery' : 'planning');
@@ -711,10 +769,13 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
     if (Number.isFinite(restored.outlierThresholdKm)) state.outlierThresholdKm = restored.outlierThresholdKm;
   } else if (
     !state.isDemoRoute &&
-    (dailySession?.progressByRoute?.[routeKey] || dailySession?.cancelledByRoute?.[routeKey])
+    (dailySession?.progressByRoute?.[routeKey] ||
+      dailySession?.cancelledByRoute?.[routeKey] ||
+      dailySession?.removedByRoute?.[routeKey])
   ) {
     state.doneOrders = new Set(dailySession.progressByRoute?.[routeKey] || []);
     state.cancelledOrders = new Set(dailySession.cancelledByRoute?.[routeKey] || []);
+    state.removedOrders = new Set(dailySession.removedByRoute?.[routeKey] || []);
     state.lastDelivered =
       dailySession.primaryRoute?.routeKey === routeKey
         ? dailySession.primaryRoute.lastDelivered || null
@@ -723,6 +784,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   } else {
     state.doneOrders.clear();
     state.cancelledOrders.clear();
+    state.removedOrders.clear();
     state.lastDelivered = null;
     state.workMode = 'planning';
   }
@@ -736,9 +798,10 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   cancelPickOnMap();
 
   state.meta = data.meta;
-  state.orders = data.orders;
-  state.intervalColors = buildIntervalColorMap(data.orders);
-  state.stops = groupOrdersIntoStops(data.orders);
+  // Удалённые (в режиме планирования) заказы не попадают ни в группировку, ни в расчёты
+  state.orders = data.orders.filter((o) => !state.removedOrders.has(o.orderId));
+  state.intervalColors = buildIntervalColorMap(state.orders);
+  state.stops = groupOrdersIntoStops(state.orders);
   if (restored?.stopsCoords?.length) {
     const coordMap = new Map(restored.stopsCoords.map((c) => [c.id, c]));
     for (const s of state.stops) {
@@ -1155,6 +1218,8 @@ function renderMap() {
         html: `<div class="custom-pin ${isShortWindow ? 'is-short-window' : ''} ${
           isMultiOrder ? 'is-multi-order' : ''
         } ${stop.isOutlier ? 'is-outlier' : ''} ${
+          stop.hasReschedulePhone && state.workMode === 'planning' ? 'is-reschedule' : ''
+        } ${
           done ? 'is-done' : ''
         } ${cancelled ? 'is-cancelled' : ''}" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
         iconSize: [size, size],
@@ -1226,6 +1291,9 @@ function buildPopupElement(stop) {
       `<span class="badge badge-danger">⚠️ Вне района (${stop.distFromCenterKm.toFixed(1)} км)</span>`
     );
   }
+  if (stop.hasReschedulePhone) {
+    badges.push(`<span class="badge badge-reschedule">🔁 Часто переносит</span>`);
+  }
   if (stop.hasMixedIntervals) {
     badges.push(`<span class="badge badge-warning">Разные интервалы</span>`);
   }
@@ -1238,9 +1306,12 @@ function buildPopupElement(stop) {
       const done = state.doneOrders.has(o.orderId);
       const cancelled = state.cancelledOrders.has(o.orderId);
       const col = state.intervalColors[o.interval] || '#2563eb';
+      const oResched = matchOrderReschedulePhone(o, state.reschedulePhones);
       return `
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
-          <div><strong>${escapeHtml(o.client)}</strong> · <span style="color:${col};font-weight:700;">${escapeHtml(
+          <div><strong>${escapeHtml(o.client)}</strong>${
+        oResched ? ' 🔁' : ''
+      } · <span style="color:${col};font-weight:700;">${escapeHtml(
         o.interval
       )}</span></div>
           <div style="font-size:13px;color:#475569;margin-top:2px;">Заказ ${escapeHtml(o.orderId)} · ${
@@ -1270,7 +1341,14 @@ function buildPopupElement(stop) {
   const decisionBarHtml =
     stopDone || stopCancelled
       ? `<button type="button" class="btn-stop-restore" data-restore-stop="${stop.id}">↩ Вернуть в маршрут</button>`
-      : `<div class="popup-decision-row">
+      : state.workMode === 'planning'
+        ? `<div class="popup-decision-row">
+          <button type="button" class="btn-stop-cancel" data-remove-stop="${stop.id}">🗑 Удалить</button>
+          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">✓ Доставить${
+          stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
+        }</button>
+        </div>`
+        : `<div class="popup-decision-row">
           <button type="button" class="btn-stop-cancel" data-cancel-stop="${stop.id}">✕ Отменить</button>
           <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">✓ Доставить${
           stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
@@ -1335,6 +1413,23 @@ function buildPopupElement(stop) {
       e.stopPropagation();
       state.openPopupStopId = null;
       cancelAllStopOrders(cancelStopBtn.dataset.cancelStop);
+      map.closePopup();
+    });
+  }
+
+  const removeStopBtn = div.querySelector('[data-remove-stop]');
+  if (removeStopBtn) {
+    removeStopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const stopId = removeStopBtn.dataset.removeStop;
+      const target = state.stops.find((s) => s.id === stopId);
+      const n = target?.orders?.length || 0;
+      const ok =
+        n <= 1 ||
+        confirm(`Удалить заказы этой точки (${n} шт.) из маршрута?\nЗаказ исчезнет с карты и не будет учитываться в расчётах.`);
+      if (!ok) return;
+      state.openPopupStopId = null;
+      removeStopOrders(stopId);
       map.closePopup();
     });
   }
@@ -1487,14 +1582,20 @@ function renderList() {
       if (stop.geocodeStatus === 'failed') {
         badges.push(`<span class="badge badge-danger">❓ Адрес не найден на карте</span>`);
       }
+      if (stop.hasReschedulePhone) {
+        badges.push(`<span class="badge badge-reschedule">🔁 Часто переносит</span>`);
+      }
 
       const ordersHtml = stop.orders
         .map((o) => {
           const oDone = state.doneOrders.has(o.orderId);
+          const oResched = matchOrderReschedulePhone(o, state.reschedulePhones);
           return `
             <div class="order-subcard" style="${oDone ? 'opacity:0.55;' : ''}">
               <div class="order-row-top">
-                <span class="order-client">№${o.num} · ${escapeHtml(o.client)}</span>
+                <span class="order-client">№${o.num} · ${escapeHtml(o.client)}${
+              oResched ? ' 🔁' : ''
+            }</span>
                 <span style="font-size:12px;font-weight:700;">${formatMoney(o.totalPrice)} (${
             o.totalQty
           } шт)</span>
@@ -2139,13 +2240,11 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.090',
+  version: 'v 0.096',
   changes: [
-    '<strong>Режимы «Планирование» и «Доставка» 💬:</strong> до первого «Доставить» в СМС отправляется уточнение заказа на завтра с именем ТП, а после — расчётное время прибытия.',
-    '<strong>Автосохранение рабочего дня 💾:</strong> прогресс и координаты сохраняются в течение дня — на стартовом экране появилась кнопка «Продолжить маршрут».',
-    '<strong>Новая вкладка «Настройки» ⚙️:</strong> настройки склада, времени выезда и примерки переехали в 4-ю вкладку внизу, туда же добавлена кнопка Яндекс Телемоста.',
-    '<strong>Крупные маркеры и сумма паков 📦:</strong> точки с 2+ заказами стали крупнее, в карточке показывается общее число паков, а с карты убраны лишняя легенда и префикс Leaflet.',
-    '<strong>Улучшения интерфейса и удобства 📱:</strong> поправлен нижний отступ панели на iPhone, увеличен шрифт в карточках (особенно время прибытия) и улучшен фокус карты на районе доставки.'
+    '<strong>Подхват заказов «весь день» по пути стал заметно смелее:</strong> раньше точка, стоящая в 1–1,5 км от пути, оставалась в конце дня — и маршрутник возвращался к ней вечером отдельным рейсом (до 30+ минут лишних). Теперь на проходе через район такие точки подхватываются сами: бюджет отклонения расширен (1,5–2,5 км вместо 1,2–2,0), а запас по окну следующей точки при подхвате не отступается. На реальном маршрутнике маршрут 3 точка на Кировоградской 37А теперь встаёт в середину дня (~13:50) вместо 18:00.',
+    '<strong>Кнопки в попапе в режиме планирования:</strong> вернулся нормальный ряд «🗑 Удалить» + «✓ Доставить» — Доставить по-прежнему переключает смену в режим доставки, Удаление убирает заказ с карты и из всех расчётов.',
+    'Мелкий фикс: убраны лишние жёлтые плашки из попапа.'
   ]
 };
 

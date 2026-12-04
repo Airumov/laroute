@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v100';
+const CACHE_NAME = 'routemap-pwa-v096';
 const ASSETS = [
   './',
   './index.html',
@@ -15,9 +15,11 @@ const ASSETS = [
   './js/geocoder.js',
   './js/routeAnalyzer.js',
   './js/routeLearner.js',
+  './js/rescheduleClients.js',
   './js/osrmRouter.js',
   './js/demoData.js',
-  './data/perm_addresses.json'
+  './data/perm_addresses.json',
+  './data/perm_addon.json'
 ];
 
 self.addEventListener('install', (event) => {

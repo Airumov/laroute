@@ -116,28 +116,24 @@ export function recomputeStopMetrics(stop) {
   let score = 0;
   const reasons = [];
 
-  if (stop.maxAttempts > 0) {
-    score += 35;
-    reasons.push(`Повторная доставка (${stop.maxAttempts})`);
-  }
+  // На порядок объезда влияют только короткие (часовые) окна.
+  // Остальное — информационные метки для вкладки «Маршрут», планирование не меняют.
   if (timeInfo.duration <= 4 * 60) {
     score += 20;
     reasons.push(`Короткое окно (${Math.round(timeInfo.duration / 60)} ч)`);
   } else if (timeInfo.duration <= 6 * 60) {
     score += 12;
   }
-  if (timeInfo.end <= 15 * 60) {
-    score += 15;
-    reasons.push('До 15:00');
+  if (stop.maxAttempts > 0) {
+    reasons.push(`Повторная доставка (${stop.maxAttempts})`);
   }
   if (stop.totalPrice >= 15000) {
-    score += 10;
     reasons.push('Высокая стоимость');
   }
 
   stop.priorityScore = score;
   stop.priorityReasons = reasons;
-  stop.isHighPriority = score >= 25;
+  stop.isHighPriority = score >= 20;
 }
 
 function median(arr) {
@@ -410,7 +406,7 @@ function buildLogisticsTips(
   const highPrio = geoOrdered.filter((s) => s.isHighPriority);
   if (highPrio.length > 0) {
     tips.push(
-      `Приоритетные точки (${highPrio.length}): короткие окна, утренние интервалы или повторная доставка — учтены в порядке объезда.`
+      `Приоритетные точки (${highPrio.length}): короткие (часовые) окна — учтены в порядке объезда.`
     );
   }
 
@@ -486,9 +482,22 @@ function greedyChainFrom(pool, anchor, reverse = false) {
   const chain = [];
   let cur = anchor;
 
+  // «Маятник»: отдалённые (не помостированные) точки уходят в конец своей волны.
+  // Штраф 3 км — если точка реально на пути, она всё равно встанет раньше.
+  const OUTLIER_TAIL_PENALTY_KM = 3;
+
+  // Умный тай-брейк: при почти равном расстоянии предпочитаем точку с более ранним дедлайном.
+  // Внутри одной волны дедлайны одинаковы — там порядок чисто географический.
+  const stopEnd = (s) => parseIntervalMinutes(s.primaryInterval).end;
+  const minEnd = remaining.length ? Math.min(...remaining.map(stopEnd)) : 0;
+  const maxEnd = remaining.length ? Math.max(...remaining.map(stopEnd)) : 0;
+
   while (remaining.length > 0) {
     if (!cur) {
-      remaining.sort((a, b) => b.priorityScore - a.priorityScore);
+      remaining.sort(
+        (a, b) =>
+          b.priorityScore - a.priorityScore || stopEnd(a) - stopEnd(b)
+      );
       cur = remaining.shift();
       chain.push(cur);
       continue;
@@ -498,8 +507,13 @@ function greedyChainFrom(pool, anchor, reverse = false) {
     for (let i = 0; i < remaining.length; i++) {
       const s = remaining[i];
       const d = haversineKm(cur.lat, cur.lng, s.lat, s.lng);
-      const tieBreak = Math.min(0.08, s.priorityScore * 0.001);
-      const eff = d - tieBreak;
+      const outlierPenalty = s.isOutlier && !s._coLocated ? OUTLIER_TAIL_PENALTY_KM : 0;
+      const priorityNudge = Math.min(0.08, s.priorityScore * 0.001);
+      // Чем раньше дедлайн точки относительно самого позднего в пуле,
+      // тем больше мысленная скидка на расстояние (максимум 250 м)
+      const deadlineNudge =
+        maxEnd > minEnd ? Math.min(0.25, (maxEnd - stopEnd(s)) * 0.0015) : 0;
+      const eff = d + outlierPenalty - priorityNudge - deadlineNudge;
       if (eff < bestEffective) {
         bestEffective = eff;
         bestIdx = i;
@@ -541,6 +555,13 @@ function buildNearestChain(pool, startPoint, endPoint = null) {
       bestKm = km;
       best = candidates[i];
     }
+  }
+  // «Маятник»: отдалённые точки закрепляем в конце цепочки независимо от 2-opt:
+  // район объезжается одним заходом в конце интервала, без зигзагов в середине дня.
+  // Точки, встроенные «в тот же дом», уже на месте соседа — их не сдвигаем
+  const isTailOutlier = (s) => s.isOutlier && !s._coLocated;
+  if (best.some(isTailOutlier)) {
+    best = [...best.filter((s) => !isTailOutlier(s)), ...best.filter(isTailOutlier)];
   }
   return best;
 }
@@ -609,7 +630,7 @@ function computeRecommendedOrder(
           idx > wIdx &&
           lw.t.start <= earlyWave.t.end &&
           lw.t.start >= earlyWave.t.end - 120 &&
-          lw.stops.some((ls) => haversineKm(s.lat, s.lng, ls.lat, ls.lng) <= 2.5)
+          lw.stops.some((ls) => haversineKm(s.lat, s.lng, ls.lat, ls.lng) <= 3.5)
       );
       if (targetWaveIdx === -1) continue;
 
@@ -625,6 +646,61 @@ function computeRecommendedOrder(
       }
       deferredToWaveIdx.get(targetWaveIdx).push(s);
     }
+  }
+
+  // «Тот же дом»: заказ «весь день» с тем же адресом дома, что у узкой точки,
+  // встраиваем в волну этой точки — один выезд вместо отдельного возврата вечером.
+  // Сравниваем по тексту адреса (без подъезда/этажа), а не по координатам:
+  // геокодер может развести один и тот же дом в разные точки
+  const buildingKeyOf = (stop) => {
+    const clean = (normalizeAddressForGrouping(stop.rawAddress || stop.address || '') || '')
+      .toLowerCase()
+      .replace(/ё/g, 'е');
+    if (!clean) return null;
+    const segs = clean.split(',').map((p) => p.trim()).filter(Boolean);
+    if (segs.length < 2) return null;
+    // хвост из чистых чисел после дома (подъезд, этаж) на адрес дома не влияет
+    let keep = segs.length;
+    while (keep > 3 && /^\d+$/.test(segs[keep - 1])) keep--;
+    // Ключ строим по «улица + дом» (последние два сегмента) — лишние сегменты в начале
+    // (город, край, район) не должны ломать совпадение одного дома
+    const house = (segs[keep - 1] || '')
+      .replace(/\s+/g, '')
+      .replace(/корп\.?|корпус/g, 'к')
+      .replace(/стр\.?|строение/g, 'с');
+    const street = segs[keep - 2] || '';
+    if (!house || !street) return null;
+    return `${street}|${house}`;
+  };
+
+  const sameHouseWave = new Map(); // buildingKey -> { waveIdx, stop }
+  for (let wi = 0; wi < orderedNarrowWaves.length; wi++) {
+    for (const s of orderedNarrowWaves[wi].stops) {
+      const bk = buildingKeyOf(s);
+      if (!bk) continue;
+      const prev = sameHouseWave.get(bk);
+      if (!prev || orderedNarrowWaves[wi].t.end < orderedNarrowWaves[prev.waveIdx].t.end) {
+        sameHouseWave.set(bk, { waveIdx: wi, stop: s });
+      }
+    }
+  }
+  for (let i = waveWide.length - 1; i >= 0; i--) {
+    const w = waveWide[i];
+    const bk = buildingKeyOf(w);
+    if (!bk) continue;
+    const target = sameHouseWave.get(bk);
+    if (!target) continue;
+    const anchor = target.stop;
+    if (
+      w.lat != null &&
+      anchor.lat != null &&
+      haversineKm(w.lat, w.lng, anchor.lat, anchor.lng) > 5
+    ) {
+      continue;
+    }
+    w._coLocated = true;
+    orderedNarrowWaves[target.waveIdx].stops.push(w);
+    waveWide.splice(i, 1);
   }
 
   // Attach any bridged stops to their target wave and mark partner stops
@@ -647,9 +723,16 @@ function computeRecommendedOrder(
     const maxStopServiceMin = Math.max(20, serviceMinPerOrder);
     const stopServiceDur = Math.min(maxStopServiceMin, Math.max(1, stop.orders.length) * serviceMinPerOrder);
 
-    // Absorb wide-interval stops that lie directly along the way from currentPoint to stop (detour <= 0.45 km)
-    while (route.length > 0 && currentPoint && waveWide.length > 0) {
+    // Подхват «весь день» по пути: работает и на первом перегоне от склада,
+    // и на переходах между волнами. На длинных перегонах бюджет отклонения больше:
+    // за 9–21 можно заехать, если это по пути. Бюджет ниже, чем казалось бы нужным,
+    // нарочно: при 3+ км детур уже ощутимо двигает очередь узких точек, а отдельный
+    // вечерний рейс дешевле подхвата вдали от пути. Запас по окну следующей точки
+    // для подхвата не отступаем (−15 мин): дешевле чуть сдвинуть узкую точку, чем
+    // возвращаться к «весь день» отдельным рейсом в конце дня
+    while (currentPoint && waveWide.length > 0) {
       const directKm = haversineKm(currentPoint.lat, currentPoint.lng, stop.lat, stop.lng);
+      const maxDetourKm = Math.max(1.5, Math.min(2.5, directKm * 0.35));
       let bestWideIdx = -1;
       let bestWideDist = Infinity;
 
@@ -661,7 +744,7 @@ function computeRecommendedOrder(
         const dToW = haversineKm(currentPoint.lat, currentPoint.lng, w.lat, w.lng);
         const dWToStop = haversineKm(w.lat, w.lng, stop.lat, stop.lng);
         const detourKm = dToW + dWToStop - directKm;
-        if (detourKm > 0.45) continue;
+        if (detourKm > maxDetourKm) continue;
 
         const wLegMin = (dToW * 1.35 / CITY_SPEED_KMH) * 60;
         const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
@@ -669,7 +752,7 @@ function computeRecommendedOrder(
         const stopLegAfterW = (dWToStop * 1.35 / CITY_SPEED_KMH) * 60;
         const stopFinishEst = Math.max(wFinish + stopLegAfterW, win.start) + stopServiceDur;
 
-        if (stopFinishEst <= win.end - 15 && dToW < bestWideDist) {
+        if (stopFinishEst <= win.end && dToW < bestWideDist) {
           bestWideDist = dToW;
           bestWideIdx = i;
         }
@@ -695,15 +778,20 @@ function computeRecommendedOrder(
     route.push(stop);
     currentPoint = stop;
 
-    // Absorb wide-interval stop only if virtually at the same spot (<= 0.15 km)
+    // Подхват «весь день» рядом с только что посещённой точкой (в одном дворе / соседнем доме).
+    // Время наездки и обслуживание добавляем честно — иначе последующие ETA занижаются
     if (waveWide.length > 0) {
       for (let i = waveWide.length - 1; i >= 0; i--) {
-        if (waveWide[i] === stop) continue;
-        if (haversineKm(currentPoint.lat, currentPoint.lng, waveWide[i].lat, waveWide[i].lng) <= 0.15) {
-          const nearby = waveWide.splice(i, 1)[0];
-          route.push(nearby);
-          currentPoint = nearby;
-        }
+        const w = waveWide[i];
+        if (w === stop) continue;
+        const dNear = haversineKm(currentPoint.lat, currentPoint.lng, w.lat, w.lng);
+        if (dNear > 0.7) continue;
+        const wWin = parseIntervalMinutes(w.primaryInterval);
+        const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
+        simTime = Math.max(simTime + (dNear * 1.35 / CITY_SPEED_KMH) * 60, wWin.start) + wService;
+        route.push(w);
+        currentPoint = w;
+        waveWide.splice(i, 1);
       }
     }
   };
@@ -737,15 +825,18 @@ function computeRecommendedOrder(
     );
 
     if (openWave && nextWaveAllStops.length > 0) {
-      // Pick the nearest stop in openWave
+      // Pick the nearest stop in openWave; при почти равном расстоянии — с более ранним дедлайном
       let bestIdx = 0;
       let bestDist = Infinity;
+      let bestEnd = Infinity;
       for (let i = 0; i < openWave.stops.length; i++) {
         const s = openWave.stops[i];
         const d = currentPoint ? haversineKm(currentPoint.lat, currentPoint.lng, s.lat, s.lng) : 0;
-        if (d < bestDist) {
+        const sEnd = parseIntervalMinutes(s.primaryInterval).end;
+        if (d < bestDist - 0.15 || (d <= bestDist + 0.15 && sEnd < bestEnd)) {
           bestDist = d;
           bestIdx = i;
+          bestEnd = sEnd;
         }
       }
       const cand = openWave.stops[bestIdx];
@@ -813,7 +904,7 @@ function computeRecommendedOrder(
       const partnerPool = [];
       const restPool = [];
       for (const ws of nextWave.stops) {
-        if (bridged.some((b) => haversineKm(b.lat, b.lng, ws.lat, ws.lng) <= 2.5)) {
+        if (bridged.some((b) => haversineKm(b.lat, b.lng, ws.lat, ws.lng) <= 3.5)) {
           partnerPool.push(ws);
         } else {
           restPool.push(ws);
