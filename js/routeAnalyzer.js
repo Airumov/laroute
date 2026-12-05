@@ -183,6 +183,7 @@ export function analyzeOutliersAndRoute(
       lateStopsCount: 0,
       minSlackMin: null,
       currentIntervalInfo: null,
+      intervalForecast: [],
       estimatedFinishMinutes: shiftStartMin,
       warehouseReturnTimeMin: shiftStartMin,
       logisticsTips: []
@@ -311,20 +312,81 @@ export function analyzeOutliersAndRoute(
 
   // Compute slack specifically for the current (earliest active) delivery interval
   let currentIntervalInfo = null;
+  let intervalForecast = [];
   const remainingGeo = ordered.filter((s) => s.lat != null && s.lng != null);
   if (remainingGeo.length > 0) {
-    const activeInterval = remainingGeo[0].primaryInterval;
-    const intervalStops = remainingGeo.filter((s) => s.primaryInterval === activeInterval);
+    // Короткие интервалы приоритетнее широких: 9–21 не должен перебивать 9–14.
+    // Группируем оставшиеся точки по интервалам и выбираем ближайший по дедлайну,
+    // при равном дедлайне — более короткий интервал, затем более ранний по началу.
+    const intervalGroups = new Map();
+    for (const s of remainingGeo) {
+      const iv = s.primaryInterval;
+      if (!intervalGroups.has(iv)) {
+        const w = parseIntervalMinutes(iv);
+        intervalGroups.set(iv, {
+          interval: iv,
+          stops: [],
+          widthMin: w.end - w.start,
+          deadlineMin: w.end,
+          startMin: w.start
+        });
+      }
+      intervalGroups.get(iv).stops.push(s);
+    }
+    const chosen = [...intervalGroups.values()].sort(
+      (a, b) => a.deadlineMin - b.deadlineMin || a.widthMin - b.widthMin || a.startMin - b.startMin
+    )[0];
+    const intervalStops = chosen.stops;
     const lastStopInInterval = intervalStops[intervalStops.length - 1];
-    const win = parseIntervalMinutes(activeInterval);
+    const win = parseIntervalMinutes(chosen.interval);
     const finishMin = lastStopInInterval.departureMinutes ?? lastStopInInterval.etaMinutes;
     currentIntervalInfo = {
-      interval: activeInterval,
+      interval: chosen.interval,
       remainingCount: intervalStops.length,
       finishMinutes: finishMin,
       deadlineMinutes: win.end,
       slackMin: Math.round(win.end - finishMin)
     };
+
+    // Прогноз по всем интервалам смены: по каждому окну — ближайший финиш в этом
+    // интервале и запас до его дедлайна. Первая запись совпадает с currentIntervalInfo
+    // (та же сортировка: дедлайн → короче → раньше старт)
+    const forecastGroups = new Map();
+    for (const s of remainingGeo) {
+      const iv = s.primaryInterval;
+      if (!forecastGroups.has(iv)) {
+        const w = parseIntervalMinutes(iv);
+        forecastGroups.set(iv, {
+          interval: iv,
+          stops: [],
+          widthMin: w.end - w.start,
+          startMin: w.start,
+          deadlineMin: w.end
+        });
+      }
+      forecastGroups.get(iv).stops.push(s);
+    }
+    intervalForecast = [...forecastGroups.values()]
+      .map((g) => {
+        const finishMin2 = Math.max(
+          ...g.stops.map((s) => s.departureMinutes ?? s.etaMinutes ?? 0)
+        );
+        return {
+          interval: g.interval,
+          widthMin: g.widthMin,
+          startMin: g.startMin,
+          deadlineMinutes: g.deadlineMin,
+          remainingCount: g.stops.length,
+          finishMinutes: Math.round(finishMin2),
+          slackMin: Math.round(g.deadlineMin - finishMin2)
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.deadlineMinutes - b.deadlineMinutes ||
+          a.widthMin - b.widthMin ||
+          a.startMin - b.startMin
+      );
   }
 
   const logisticsTips = buildLogisticsTips(
@@ -349,6 +411,7 @@ export function analyzeOutliersAndRoute(
     lateStopsCount,
     minSlackMin: minSlackMin === Infinity ? null : minSlackMin,
     currentIntervalInfo,
+    intervalForecast,
     estimatedFinishMinutes,
     warehouseReturnTimeMin,
     logisticsTips

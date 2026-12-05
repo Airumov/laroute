@@ -111,7 +111,6 @@ const els = {
   btnCloseGuide: document.getElementById('btnCloseGuide'),
   btnGuideOk: document.getElementById('btnGuideOk'),
   btnGuideTryDemo: document.getElementById('btnGuideTryDemo'),
-  btnToggleMapSearch: document.getElementById('btnToggleMapSearch'),
   mapSearchBox: document.getElementById('mapSearchBox'),
   mapSearchInput: document.getElementById('mapSearchInput'),
   btnMapSearchGo: document.getElementById('btnMapSearchGo'),
@@ -135,12 +134,9 @@ const els = {
   bottomNav: document.getElementById('bottomNav'),
   outlierBadge: document.getElementById('outlierBadge'),
   btnToggleRoute: document.getElementById('btnToggleRoute'),
-  routeToggleState: document.getElementById('routeToggleState'),
-  roadStatsBadge: document.getElementById('roadStatsBadge'),
   pickBanner: document.getElementById('pickBanner'),
   pickBannerText: document.getElementById('pickBannerText'),
   btnCancelPick: document.getElementById('btnCancelPick'),
-  btnFitBounds: document.getElementById('btnFitBounds'),
   searchInput: document.getElementById('searchInput'),
   sortSelect: document.getElementById('sortSelect'),
   stopsList: document.getElementById('stopsList'),
@@ -344,7 +340,7 @@ function updateResumeButton() {
   const doneList = session.progressByRoute?.[primary.routeKey] || [];
   const total = primary.orders.length;
   const labelRoute = primary.meta?.route ? `${primary.meta.route} · ` : '';
-  els.btnResumeRoute.textContent = `▶ Продолжить маршрут (${labelRoute}${doneList.length}/${total})`;
+  els.btnResumeRoute.textContent = `▶ Продолжить (${labelRoute}${doneList.length}/${total})`;
   els.btnResumeRoute.classList.remove('hidden');
 }
 
@@ -605,6 +601,14 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+const INTERVAL_RE = /(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})/;
+
+// «09:00–14:00» → «9–14» — короткая запись интервалов для интерфейса
+function shortInterval(iv) {
+  if (typeof iv !== 'string') return iv;
+  return iv.replace(INTERVAL_RE, (m, h1, m1, h2, m2) => `${parseInt(h1, 10)}–${parseInt(h2, 10)}`);
 }
 
 function formatMoney(n) {
@@ -913,6 +917,15 @@ function getFilteredStops() {
   });
 }
 
+// Высота ряда капсул (они парят над картой) — для позиции кнопки «Маршрут»,
+// зума и отступов списков
+function syncOverlayPad() {
+  const row = els.filterRow;
+  const h = row && !row.classList.contains('hidden') ? row.offsetHeight : 0;
+  document.body.style.setProperty('--filter-h', h + 'px');
+}
+window.addEventListener('resize', syncOverlayPad);
+
 function renderAll() {
   renderHeaderMeta();
   renderStatsAndFilters();
@@ -936,9 +949,10 @@ function renderStatsAndFilters() {
   const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
 
   const lr = getLearnerStats();
+  const learnerPct = Math.min(100, Math.round((lr.samples / lr.minSamples) * 100));
   const learnerLabel = lr.active
     ? `🧠 ~${lr.speedKmh} км/ч`
-    : `🧠 ${lr.samples}/${lr.minSamples}`;
+    : `🧠 ${learnerPct}%`;
   const learnerTitle = lr.active
     ? `Обучено по ${lr.samples} реальным переходам (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
     : `Идёт сбор замеров скорости в полях (${lr.samples} из ${lr.minSamples}, отсеяно: ${lr.rejectedCount}). Нажмите для сброса.`;
@@ -949,12 +963,16 @@ function renderStatsAndFilters() {
     els.btnLearnerStatus.dataset.learnerTitle = learnerTitle;
   }
 
+  const deliveredOrders = state.orders.filter((o) => state.doneOrders.has(o.orderId));
+  const deliveredPacks = deliveredOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const deliveredQty = deliveredOrders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const deliveredStops = state.stops.filter((s) => isStopDone(s)).length;
+
   els.statsRow.innerHTML = `
-    <span class="stat-item">Точек: <strong>${totalStops}</strong></span>
-    <span class="stat-item">Заказов: <strong>${totalOrders}</strong></span>
-    <span class="stat-item">Паков: <strong>${totalPacks}</strong></span>
-    <span class="stat-item">Вещей: <strong>${totalQty}</strong></span>
-    <span class="stat-item">Выполнено: <strong>${doneCount}/${totalOrders}</strong></span>
+    <span class="stat-item"><strong>${deliveredStops}<span class="stat-total">/${totalStops}</span></strong><span class="stat-label">Точек</span></span>
+    <span class="stat-item"><strong>${doneCount}<span class="stat-total">/${totalOrders}</span></strong><span class="stat-label">Заказов</span></span>
+    <span class="stat-item"><strong>${deliveredPacks}<span class="stat-total">/${totalPacks}</span></strong><span class="stat-label">Паков</span></span>
+    <span class="stat-item"><strong>${deliveredQty}<span class="stat-total">/${totalQty}</span></strong><span class="stat-label">Вещей</span></span>
   `;
 
   // Render traffic-light schedule health bar + current interval finish + warehouse return ETA
@@ -966,30 +984,61 @@ function renderStatsAndFilters() {
 
   if (state.analysis.geocodedCount > 0 && (effectiveSlack != null || whReturnTime != null)) {
     let zoneClass = 'zone-green';
-    let zoneText = '✓ Все заказы доставлены';
+    let zoneText = 'Все заказы доставлены';
     let markerPct = 90;
 
     if (effectiveSlack != null) {
       if (effectiveSlack < 0) {
         zoneClass = 'zone-red';
-        zoneText = `🔴 Отставание ${Math.abs(effectiveSlack)} мин (${state.analysis.lateStopsCount} точ.)`;
+        zoneText = `Отставание ${Math.abs(effectiveSlack)} мин (${state.analysis.lateStopsCount} точ.)`;
         markerPct = Math.max(5, Math.min(35, 35 + (effectiveSlack / 60) * 30));
       } else if (effectiveSlack < 35) {
         zoneClass = 'zone-yellow';
-        zoneText = `🟡 Запас +${effectiveSlack} мин · Идём впритык`;
+        zoneText = `Запас +${effectiveSlack} мин · Идём впритык`;
         markerPct = 38 + (effectiveSlack / 35) * 24;
       } else {
         zoneClass = 'zone-green';
-        zoneText = `🟢 Запас +${effectiveSlack} мин · Есть время на обед`;
+        zoneText = `Запас +${effectiveSlack} мин · Есть время на обед`;
         markerPct = Math.min(96, 65 + ((effectiveSlack - 35) / 85) * 31);
       }
     }
 
-    const ivText = curIv
-      ? `🕒 ${escapeHtml(curIv.interval)}: финиш ~${formatMinutesAsTime(curIv.finishMinutes)} (${
-          curIv.slackMin >= 0 ? `запас +${curIv.slackMin}м` : `опозд. ${Math.abs(curIv.slackMin)}м`
-        })`
-      : '';
+    const summaryStrip = document.getElementById('summaryStrip');
+    if (summaryStrip) summaryStrip.dataset.zone = zoneClass;
+
+    // Прогноз по интервалам смены: строка на каждое окно с финишем и запасом.
+    // Широкие интервалы «весь день» (>8 ч) не показываем строкой — они всегда
+    // с большим запасом и лишь заполняют светофор, а расчёт остаётся прежним
+    const fmtSlackMin = (min) => {
+      const a = Math.abs(min);
+      const h = Math.floor(a / 60);
+      const m = a % 60;
+      const body = h > 0 ? `${h}ч${m ? ` ${m}м` : ''}` : `${m}м`;
+      return min >= 0 ? `+${body}` : `опозд. ${body}`;
+    };
+    const forecast = Array.isArray(state.analysis.intervalForecast)
+      ? state.analysis.intervalForecast
+      : [];
+    const ivForecastHtml = forecast
+      .map((f) => {
+        const w = parseIntervalMinutes(f.interval);
+        if (w.duration > 8 * 60) return '';
+        const fZone =
+          f.slackMin < 0 ? 'zone-red' : f.slackMin < 35 ? 'zone-yellow' : 'zone-green';
+        const col = state.intervalColors[f.interval] || '#2563eb';
+        const isCur = curIv && curIv.interval === f.interval;
+        const cnt = state.stops.filter(
+          (s) => s.intervals.includes(f.interval) && !isStopClosed(s)
+        ).length;
+        return `
+        <div class="iv-row ${fZone}${isCur ? ' iv-current' : ''}">
+          <span class="iv-dot" style="background:${col}"></span>
+          <span class="iv-name">${formatMinutesAsTime(w.start)}-${formatMinutesAsTime(w.end)}</span>
+          <span class="iv-info">${cnt} точ. · финиш ~${formatMinutesAsTime(f.finishMinutes)}</span>
+          <span class="iv-slack">${fmtSlackMin(f.slackMin)}</span>
+        </div>`;
+      })
+      .join('');
 
     els.trafficLightBar.className = `traffic-light-bar ${zoneClass}`;
     els.trafficLightBar.innerHTML = `
@@ -1000,8 +1049,8 @@ function renderStatsAndFilters() {
       <div class="traffic-track">
         <div class="traffic-marker" style="left:${markerPct.toFixed(0)}%;"></div>
       </div>
+      ${ivForecastHtml ? `<div class="iv-forecast">${ivForecastHtml}</div>` : ''}
       <div class="traffic-bottom" style="flex-wrap:wrap;gap:4px 8px;">
-        ${ivText ? `<span>${ivText}</span>` : ''}
         <span>🏁 Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
       </div>
     `;
@@ -1020,6 +1069,8 @@ function renderStatsAndFilters() {
       });
     }
   } else {
+    const summaryStripOff = document.getElementById('summaryStrip');
+    if (summaryStripOff) summaryStripOff.removeAttribute('data-zone');
     els.trafficLightBar.className = 'traffic-light-bar hidden';
     els.trafficLightBar.innerHTML = '';
   }
@@ -1074,7 +1125,7 @@ function renderStatsAndFilters() {
     pills.push(
       `<button class="filter-pill ${isSel ? 'active' : ''}" data-filter="${escapeHtml(
         interval
-      )}"><span class="dot" style="background:${color}"></span>${escapeHtml(interval)} (${undoneCount})</button>`
+      )}"><span class="dot" style="background:${color}"></span>${escapeHtml(shortInterval(interval))} (${undoneCount})</button>`
     );
   }
 
@@ -1093,6 +1144,24 @@ function renderStatsAndFilters() {
   );
 
   els.filterRow.innerHTML = pills.join('');
+  syncOverlayPad();
+}
+
+// Кнопка «Маршрут»: километраж прямо в подписи, без отдельной плашки и минут
+function updateRouteButtonLabel() {
+  const btn = els.btnToggleRoute;
+  if (!btn) return;
+  if (!state.showRouteLine) {
+    btn.textContent = '🧭 Маршрут';
+    return;
+  }
+  if (state.osrmLoading) {
+    btn.textContent = '🧭 Расчёт…';
+  } else if (state.osrmRoute) {
+    btn.textContent = `🧭 ${state.osrmRoute.distanceKm.toFixed(1)} км`;
+  } else {
+    btn.textContent = `📏 ~${state.analysis.totalRouteKm.toFixed(1)} км`;
+  }
 }
 
 function renderMap() {
@@ -1155,19 +1224,8 @@ function renderMap() {
       }).addTo(routeLayer);
     }
 
-    if (state.osrmLoading) {
-      els.roadStatsBadge.textContent = '🛣️ Расчёт по дорогам...';
-      els.roadStatsBadge.classList.remove('hidden');
-    } else if (state.osrmRoute) {
-      els.roadStatsBadge.textContent = `🛣️ ${state.osrmRoute.distanceKm.toFixed(1)} км · ~${state.osrmRoute.durationMin} мин`;
-      els.roadStatsBadge.classList.remove('hidden');
-    } else {
-      els.roadStatsBadge.textContent = `📏 ~${state.analysis.totalRouteKm.toFixed(1)} км (по прямой)`;
-      els.roadStatsBadge.classList.remove('hidden');
-    }
-  } else {
-    els.roadStatsBadge.classList.add('hidden');
   }
+  updateRouteButtonLabel();
 
   // Draw markers (with slight radial offset if multiple stops share exact same coordinates,
   // and always keep undelivered markers above delivered ones)
@@ -1553,7 +1611,7 @@ function renderList() {
       stop.intervals.forEach((iv) => {
         const c = state.intervalColors[iv] || '#2563eb';
         badges.push(
-          `<span class="badge" style="background:${c}18;color:${c};">🕒 ${escapeHtml(iv)}</span>`
+          `<span class="badge" style="background:${c}18;color:${c};"> ${escapeHtml(shortInterval(iv))}</span>`
         );
       });
       if (stop.etaMinutes != null) {
@@ -1601,7 +1659,7 @@ function renderList() {
           } шт)</span>
               </div>
               <div style="font-size:12px;color:#64748b;margin-top:2px;">
-                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · ${escapeHtml(o.interval)}
+                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · ${escapeHtml(shortInterval(o.interval))}
                 ${o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''}
                 ${o.deliveryAttempts > 0 ? ` · попыток: ${o.deliveryAttempts}` : ''}
               </div>
@@ -2172,6 +2230,15 @@ if (els.btnCancelLoading) {
   els.btnCancelLoading.addEventListener('click', cancelGeocode);
 }
 
+// Шторка: клик по строке-сводке раскрывает/скрывает светофор и живой статус
+const summaryStripEl = document.getElementById('summaryStrip');
+if (summaryStripEl) {
+  summaryStripEl.addEventListener('click', (e) => {
+    if (e.target.closest('button, a, input, select, label')) return;
+    els.controlsBar.classList.toggle('open');
+  });
+}
+
 els.filterRow.addEventListener('click', (e) => {
   const pill = e.target.closest('.filter-pill');
   if (!pill) return;
@@ -2196,7 +2263,7 @@ els.filterRow.addEventListener('click', (e) => {
 els.btnToggleRoute.addEventListener('click', () => {
   state.showRouteLine = !state.showRouteLine;
   els.btnToggleRoute.classList.toggle('active', state.showRouteLine);
-  els.routeToggleState.textContent = state.showRouteLine ? 'Вкл' : 'Выкл';
+  updateRouteButtonLabel();
   if (state.showRouteLine) {
     updateRoadRoute();
   } else {
@@ -2207,8 +2274,6 @@ els.btnToggleRoute.addEventListener('click', () => {
 });
 
 els.btnCancelPick.addEventListener('click', cancelPickOnMap);
-
-els.btnFitBounds.addEventListener('click', fitMapToStops);
 
 els.searchInput.addEventListener('input', (e) => {
   state.searchQuery = e.target.value;
@@ -2240,11 +2305,13 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 0.096',
+  version: 'v 1.001',
   changes: [
-    '<strong>Подхват заказов «весь день» по пути стал заметно смелее:</strong> раньше точка, стоящая в 1–1,5 км от пути, оставалась в конце дня — и маршрутник возвращался к ней вечером отдельным рейсом (до 30+ минут лишних). Теперь на проходе через район такие точки подхватываются сами: бюджет отклонения расширен (1,5–2,5 км вместо 1,2–2,0), а запас по окну следующей точки при подхвате не отступается. На реальном маршрутнике маршрут 3 точка на Кировоградской 37А теперь встаёт в середину дня (~13:50) вместо 18:00.',
-    '<strong>Кнопки в попапе в режиме планирования:</strong> вернулся нормальный ряд «🗑 Удалить» + «✓ Доставить» — Доставить по-прежнему переключает смену в режим доставки, Удаление убирает заказ с карты и из всех расчётов.',
-    'Мелкий фикс: убраны лишние жёлтые плашки из попапа.'
+    '<strong>🎨 Единый светлый стиль</strong> — полностью обновили внешний вид и навигацию: интервалы доставки — в парящих капсулах прямо над картой, длина маршрута — в кнопке «Маршрут», нижняя панель — парящая. Лишние кнопки убрали.',
+    '<strong>📊 Сводка смены</strong> — прогресс по точкам, заказам, пакам и вещям всегда перед глазами; сворачивается в шторку с 🚦 светофором и прогнозом по интервалам.',
+    '<strong>✏️ Кнопка «Удалить/Отменить» в карточке точки</strong> — в планировании удаляет лишнюю точку целиком (если клиент отменил или перенёс заказ до начала смены), в доставке превращается в «Отменить»: заказ помечается отменённым, но остаётся в статистике дня, маркер можно вернуть.',
+    '<strong>🔁 База «сложных» клиентов</strong> — если клиент часто переносит заказ в день доставки, его маркер мягко пульсирует в планировании, а в карточке горит бейдж «Часто переносит». Таких клиентов видно сразу после загрузки маршрутного листа.',
+    'Мелкий фикс: обновлён гайд «Как пользоваться»; поиск перенесён к нижней панели карты; база домов Перми долита; в сборку вернулись иконка приложения и фоновые картинки (assets).'
   ]
 };
 
@@ -2391,14 +2458,6 @@ async function runMapAddressSearch() {
   }
 }
 
-if (els.btnToggleMapSearch && els.mapSearchBox) {
-  els.btnToggleMapSearch.addEventListener('click', () => {
-    const isHidden = els.mapSearchBox.classList.toggle('hidden');
-    if (!isHidden && els.mapSearchInput) {
-      els.mapSearchInput.focus();
-    }
-  });
-}
 if (els.btnMapSearchClose && els.mapSearchBox) {
   els.btnMapSearchClose.addEventListener('click', () => {
     els.mapSearchBox.classList.add('hidden');

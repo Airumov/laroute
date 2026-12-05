@@ -27,23 +27,20 @@
   <div id="app" class="app-shell">
     <!-- Top Header -->
     <header class="topbar">
-      <div class="topbar-left">
-        <div id="brandHomeBtn" class="brand" role="button" tabindex="0" title="На главную">
-          <span class="brand-icon" aria-hidden="true">📍</span>
-          <div>
-            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.096</span></h1>
-            <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
-          </div>
+      <div id="brandHomeBtn" class="brand">
+        <div class="brand-text">
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.001</span></h1>
+          <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
 
       <div id="topbarActions" class="topbar-actions hidden">
-        <button id="btnGuideTop" class="btn btn-secondary" type="button" title="Как пользоваться приложением">
-          ❓<span class="hide-xs"> Гайд</span>
+        <button id="btnGuideTop" class="icon-btn" type="button" title="Как пользоваться приложением">
+          ❓
         </button>
-        <button id="btnLearnerStatus" class="btn btn-secondary btn-learner-top" type="button" title="Локальное обучение темпу"></button>
-        <label class="btn btn-primary file-btn" for="pdfInput">
-          <span>📄 <span class="hide-xs">Загрузить </span>PDF</span>
+        <button id="btnLearnerStatus" class="icon-btn learner-btn" type="button" title="Локальное обучение темпу"></button>
+        <label class="btn-pdf file-btn" for="pdfInput">
+          📄 PDF
           <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />
         </label>
       </div>
@@ -66,16 +63,27 @@
       <button id="btnCancelPick" class="btn-sm" type="button">Отмена</button>
     </div>
 
-    <!-- Summary & Filter Bar -->
+    <!-- Summary & Filter Bar: сводка-шторка в обычном потоке, толкает карту вниз -->
     <section id="controlsBar" class="controls-bar hidden">
-      <div id="statsRow" class="stats-row"></div>
-      <div id="trafficLightBar" class="traffic-light-bar hidden"></div>
-      <div id="liveStatusBar" class="live-status-bar hidden"></div>
-      <div id="filterRow" class="filter-row"></div>
+        <div id="summaryStrip" class="summary-strip" role="button" tabindex="0" title="Нажмите — светофор и детали смены">
+          <div id="statsRow" class="stats-row"></div>
+          <span class="summary-light" aria-hidden="true">
+            <i class="sd sd-r"></i><i class="sd sd-y"></i><i class="sd sd-g"></i>
+          </span>
+          <span class="summary-chev" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </span>
+        </div>
+        <div id="curtainPanel" class="curtain-panel">
+          <div id="trafficLightBar" class="traffic-light-bar hidden"></div>
+          <div id="liveStatusBar" class="live-status-bar hidden"></div>
+        </div>
+        <div id="filterRow" class="filter-row"></div>
     </section>
 
     <!-- Main Content Area -->
     <main class="main-content">
+
       <!-- Empty State -->
       <div id="emptyState" class="empty-state">
         <div class="empty-card">
@@ -90,7 +98,7 @@
           </p>
           <div class="empty-actions">
             <button id="btnResumeRoute" class="btn btn-resume btn-lg hidden" type="button">
-              ▶ Продолжить маршрут
+              ▶ Продолжить
             </button>
             <label class="btn btn-primary btn-lg file-btn" for="pdfInput">
               📄 Выбрать PDF файл
@@ -121,20 +129,13 @@
         <div id="mapSearchBox" class="map-search-box hidden">
           <input id="mapSearchInput" type="search" placeholder="Найти улицу и дом на карте..." autocomplete="off" />
           <button id="btnMapSearchGo" class="map-search-go" type="button">Найти</button>
-          <button id="btnMapSearchClose" class="map-search-close" type="button" aria-label="Закрыть поиск">✕</button>
+          <button id="btnMapSearchClose" class="map-search-close" type="button" aria-label="Закрыть поиск"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg></button>
         </div>
 
         <!-- Floating Map Controls -->
         <div class="map-floating-controls">
           <button id="btnToggleRoute" class="fab-pill" type="button" title="Показать рекомендуемый маршрут по дорогам">
-            🧭 Маршрут: <span id="routeToggleState">Выкл</span>
-          </button>
-          <div id="roadStatsBadge" class="fab-pill road-badge hidden"></div>
-          <button id="btnFitBounds" class="fab-pill" type="button" title="Показать все точки">
-            🎯 Вся карта
-          </button>
-          <button id="btnToggleMapSearch" class="fab-pill" type="button" title="Найти адрес на карте">
-            🔍 Поиск
+            🧭 Маршрут
           </button>
         </div>
 
@@ -210,9 +211,8 @@
       </button>
       <button class="nav-tab" data-tab="settings" type="button">
         <span class="nav-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
+            <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
           </svg>
         </span>
         <span class="nav-label">Настройки</span>
@@ -278,7 +278,7 @@
           <div class="guide-step-num">1</div>
           <div class="guide-step-content">
             <h3>Загрузите PDF и включите маршрут</h3>
-            <p>Нажмите <strong>«Выбрать PDF файл»</strong> — приложение само считает адреса, заказы, интервалы, суммы и телефоны. Затем нажмите кнопку <strong>«🧭 Маршрут»</strong> в правом верхнем углу карты, чтобы построить порядок объезда и узнать примерное расстояние.</p>
+            <p>Нажмите <strong>«Выбрать PDF файл»</strong> — приложение само считает адреса, заказы, интервалы, суммы и телефоны, а заказы в один и тот же дом сгруппирует в одну точку. Затем нажмите кнопку <strong>«🧭 Маршрут»</strong> в правом верхнем углу карты, чтобы построить порядок объезда и узнать примерное расстояние. Если смену уже начинали — кнопка <strong>«▶ Продолжить»</strong> вернёт её с сохранённым прогрессом.</p>
           </div>
         </div>
 
@@ -297,11 +297,15 @@
               </div>
               <div class="guide-visual-item">
                 <span class="custom-pin is-outlier" style="width:28px;height:28px;background:#ea580c;flex-shrink:0;">23</span>
-                <span><strong>Красное кольцо</strong> — дальний («чужой») район, стыкуется на границе интервалов.</span>
+                <span><strong>Оранжевое кольцо</strong> — дальний («чужой») район, стыкуется на границе интервалов.</span>
+              </div>
+              <div class="guide-visual-item">
+                <span class="guide-wh-badge">🔁</span>
+                <span><strong>Пульсирующий маркер или бейдж «🔁 Часто переносит»</strong> — клиент из базы «сложных»: часто переносит заказ в день доставки. Видно сразу после загрузки маршрутного листа.</span>
               </div>
               <div class="guide-visual-item">
                 <span class="guide-wh-badge">🏭</span>
-                <span><strong>Склад старта и финиша</strong> — его можно переставить кнопкой «Склад» на карте.</span>
+                <span><strong>Склад старта и финиша</strong> — адрес задаётся во вкладке <strong>«Настройки»</strong> и сохраняется между сменами.</span>
               </div>
             </div>
           </div>
@@ -310,13 +314,14 @@
         <div class="guide-step">
           <div class="guide-step-num">3</div>
           <div class="guide-step-content">
-            <h3>Живой светофор и пересчёт смены</h3>
+            <h3>Сводка смены и живой светофор</h3>
+            <p>Наверху всегда перед глазами сводка смены: точки, заказы, паки и вещи. Нажатие на неё открывает шторку с 🚦 <strong>светофором-прогнозом по интервалам</strong>: по каждому окну — сколько точек осталось, финиш ~время и запас/опоздание, внизу — время возврата на склад (🏁). Кнопка <strong>«🔄 Обновить»</strong> пересчитывает прогноз прямо сейчас.</p>
             <div class="guide-traffic-preview">
               <span class="guide-dot green"></span> Запас есть
-              <span class="guide-dot yellow"></span> Впритык (&le;30 мин)
+              <span class="guide-dot yellow"></span> Впритык
               <span class="guide-dot red"></span> Опоздание
             </div>
-            <p>Сверху видно прогноз по текущей волне и время возврата на склад. Как только нажимаете <strong>«Доставить»</strong>, маршрут пересчитывается от вашего текущего места и времени.</p>
+            <p>Как только нажимаете <strong>«✓ Доставить»</strong>, маршрут пересчитывается от вашего текущего места и времени.</p>
           </div>
         </div>
 
@@ -330,7 +335,8 @@
               <span class="guide-mini-btn">📍 Переместить</span>
               <span class="guide-mini-btn">🔍 Поиск</span>
             </div>
-            <p><strong>Навигатор</strong> строит путь до дома, <strong>СМС</strong> готовит сообщение клиенту с расчётным временем прибытия, а <strong>Переместить</strong> и кнопка <strong>«🔍 Поиск»</strong> на карте позволяют быстро найти нужный дом по адресу и переставить точку вручную (сохранится навсегда).</p>
+            <p><strong>Навигатор</strong> строит путь до дома. <strong>СМС</strong> готовит сообщение клиенту: в планировании — уточнение актуальности заказа на завтра, в доставке — расчётное время прибытия; режим переключается после первой «Доставить» или во вкладке «Настройки». <strong>Переместить</strong> и кнопка <strong>«🔍 Поиск»</strong> на карте (внизу, над нижней панелью) позволяют быстро найти нужный дом по адресу и переставить точку вручную (сохранится навсегда).</p>
+            <p>В попапе точки рядом с <strong>«✓ Доставить»</strong> есть <strong>«🗑 Удалить»</strong> и <strong>«✕ Отменить»</strong>: в планировании «Удалить» снимает отменённый или перенесённый заказ с карты и из расчётов до конца дня, в доставке «Отменить» помечает заказ отменённым — он остаётся в статистике дня, маркер можно вернуть.</p>
           </div>
         </div>
 
@@ -338,7 +344,7 @@
           <div class="guide-step-num">5</div>
           <div class="guide-step-content">
             <h3>Удобная погрузка и фильтры</h3>
-            <p>Во вкладке <strong>«Маршрут»</strong> можно включить сортировку <strong>«Для погрузки»</strong> (в обратном порядке, чтобы первые заказы лежали ближе к двери), искать по адресу/телефону и скрывать выполненные.</p>
+            <p>Во вкладке <strong>«Маршрут»</strong> доступны сортировки: <strong>«Погрузка в кузов (LIFO)»</strong> — в обратном порядке, чтобы первые заказы лежали ближе к двери, а также «Рекомендуемый порядок», «По приоритету (срочные)», «По интервалу» и «По удалённости». Поиск — по адресу, клиенту, телефону и номеру заказа; кнопка <strong>«Только невыполненные»</strong> прячет доставленные.</p>
           </div>
         </div>
 
@@ -359,7 +365,7 @@
     <div class="guide-card whats-new-card">
       <div class="guide-header whats-new-header">
         <div>
-          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 0.073</span>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.001</span>
           <h2 id="whatsNewTitle">✨ Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
         </div>
         <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть">✕</button>

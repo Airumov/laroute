@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>laRoute — Анализ PDF доставки</title>
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div id="brandHomeBtn" class="brand" role="button" tabindex="0" title="На главную">
+          <span class="brand-icon" aria-hidden="true">📍</span>
+          <div>
+            <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 0.096</span></h1>
+            <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="topbarActions" class="topbar-actions hidden">
+        <button id="btnGuideTop" class="btn btn-secondary" type="button" title="Как пользоваться приложением">
+          ❓<span class="hide-xs"> Гайд</span>
+        </button>
+        <button id="btnLearnerStatus" class="btn btn-secondary btn-learner-top" type="button" title="Локальное обучение темпу"></button>
+        <label class="btn btn-primary file-btn" for="pdfInput">
+          <span>📄 <span class="hide-xs">Загрузить </span>PDF</span>
+          <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />
+        </label>
+      </div>
+    </header>
+
+    <!-- Geocode / Parse Progress Bar -->
+    <div id="progressBanner" class="progress-banner hidden">
+      <div class="progress-info">
+        <span id="progressText">Обработка...</span>
+        <button id="btnCancelGeocode" class="btn-link" type="button">Остановить</button>
+      </div>
+      <div class="progress-track">
+        <div id="progressBar" class="progress-fill" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <!-- Pick-on-map Mode Banner -->
+    <div id="pickBanner" class="pick-banner hidden">
+      <span id="pickBannerText">Нажмите на карте, чтобы переместить точку</span>
+      <button id="btnCancelPick" class="btn-sm" type="button">Отмена</button>
+    </div>
+
+    <!-- Summary & Filter Bar -->
+    <section id="controlsBar" class="controls-bar hidden">
+      <div id="statsRow" class="stats-row"></div>
+      <div id="trafficLightBar" class="traffic-light-bar hidden"></div>
+      <div id="liveStatusBar" class="live-status-bar hidden"></div>
+      <div id="filterRow" class="filter-row"></div>
+    </section>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- Empty State -->
+      <div id="emptyState" class="empty-state">
+        <div class="empty-card">
+          <div class="empty-brand-logo" aria-label="laRoute">
+            <span class="la-wordmark la-wordmark-hero"><span class="la-prefix">la</span><span class="la-rest">Route</span></span>
+          </div>
+          <h2>Твой <span class="slogan-accent">support</span> на маршруте</h2>
+          <p>
+            Загрузите маршрутный лист в формате PDF — приложение локально считает заказы,
+            определит интервалы доставки, отметит адреса на карте и выделит заказы,
+            выбивающиеся из основного района.
+          </p>
+          <div class="empty-actions">
+            <button id="btnResumeRoute" class="btn btn-resume btn-lg hidden" type="button">
+              ▶ Продолжить маршрут
+            </button>
+            <label class="btn btn-primary btn-lg file-btn" for="pdfInput">
+              📄 Выбрать PDF файл
+            </label>
+            <button id="btnDemoEmpty" class="btn btn-secondary btn-lg" type="button">
+              👀 Посмотреть на демо-данных
+            </button>
+            <button id="btnGuideEmpty" class="btn btn-secondary btn-lg" type="button">
+              📖 Как пользоваться
+            </button>
+          </div>
+          <div class="empty-hints">
+            <span>✓ Работает локально на телефоне и ПК</span>
+            <span>✓ Группировка по адресам и интервалам</span>
+            <span>✓ Поиск «чужих» районов и порядок объезда</span>
+          </div>
+          <div class="support-footer">
+            <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">☕ Поддержать проект</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Map View -->
+      <section id="viewMap" class="view-panel hidden">
+        <div id="map" class="map-container"></div>
+
+        <!-- Floating Map Search Bar -->
+        <div id="mapSearchBox" class="map-search-box hidden">
+          <input id="mapSearchInput" type="search" placeholder="Найти улицу и дом на карте..." autocomplete="off" />
+          <button id="btnMapSearchGo" class="map-search-go" type="button">Найти</button>
+          <button id="btnMapSearchClose" class="map-search-close" type="button" aria-label="Закрыть поиск">✕</button>
+        </div>
+
+        <!-- Floating Map Controls -->
+        <div class="map-floating-controls">
+          <button id="btnToggleRoute" class="fab-pill" type="button" title="Показать рекомендуемый маршрут по дорогам">
+            🧭 Маршрут: <span id="routeToggleState">Выкл</span>
+          </button>
+          <div id="roadStatsBadge" class="fab-pill road-badge hidden"></div>
+          <button id="btnFitBounds" class="fab-pill" type="button" title="Показать все точки">
+            🎯 Вся карта
+          </button>
+          <button id="btnToggleMapSearch" class="fab-pill" type="button" title="Найти адрес на карте">
+            🔍 Поиск
+          </button>
+        </div>
+
+        <!-- Map Legend removed: intervals are already shown in top filter -->
+      </section>
+
+      <!-- List / Route View -->
+      <section id="viewList" class="view-panel view-scroll hidden">
+        <div class="list-toolbar">
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="Поиск по адресу, клиенту, телефону, заказу..."
+          />
+          <select id="sortSelect" class="sort-select" aria-label="Сортировка">
+            <option value="recommended">Рекомендуемый порядок</option>
+            <option value="loading">Погрузка в кузов (LIFO)</option>
+            <option value="priority">По приоритету (срочные)</option>
+            <option value="interval">По интервалу</option>
+            <option value="distance">По удалённости (выбросы)</option>
+            <option value="original">Как в PDF (по №)</option>
+          </select>
+        </div>
+        <div id="stopsList" class="stops-list"></div>
+      </section>
+
+      <!-- Analytics / Outliers View -->
+      <section id="viewAnalytics" class="view-panel view-scroll hidden">
+        <div id="analyticsContent" class="analytics-content"></div>
+      </section>
+
+      <!-- Settings View -->
+      <section id="viewSettings" class="view-panel view-scroll hidden">
+        <div id="settingsContent" class="analytics-content"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation (Mobile-first) -->
+    <nav id="bottomNav" class="bottom-nav hidden" aria-label="Разделы">
+      <button class="nav-tab active" data-tab="map" type="button">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+            <line x1="9" y1="3" x2="9" y2="18" />
+            <line x1="15" y1="6" x2="15" y2="21" />
+          </svg>
+        </span>
+        <span class="nav-label">Карта</span>
+      </button>
+      <button class="nav-tab" data-tab="list" type="button">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="19" r="3" />
+            <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+            <circle cx="18" cy="5" r="3" />
+          </svg>
+        </span>
+        <span class="nav-label">Маршрут</span>
+      </button>
+      <button class="nav-tab" data-tab="analytics" type="button">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="4" />
+            <line x1="12" y1="3" x2="12" y2="5" />
+            <line x1="12" y1="19" x2="12" y2="21" />
+            <line x1="3" y1="12" x2="5" y2="12" />
+            <line x1="19" y1="12" x2="21" y2="12" />
+          </svg>
+        </span>
+        <span class="nav-label">Районы <span id="outlierBadge" class="nav-badge hidden">0</span></span>
+      </button>
+      <button class="nav-tab" data-tab="settings" type="button">
+        <span class="nav-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </span>
+        <span class="nav-label">Настройки</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Center Route Loading Overlay -->
+  <div id="routeLoadingOverlay" class="route-loading-overlay hidden" role="status" aria-live="polite">
+    <div class="route-loading-card">
+      <div class="la-spinner-wrap">
+        <div class="la-orbital-ring"></div>
+        <svg class="la-logo-spin" viewBox="0 0 100 100" aria-hidden="true">
+          <g transform="rotate(-7 50 50)" fill="#18181b">
+            <rect x="20" y="16" width="14" height="66" rx="2" />
+            <circle cx="58" cy="59" r="20" />
+            <circle cx="58" cy="59" r="8.5" fill="#ffffff" />
+            <rect x="66" y="40" width="13" height="39" rx="2" />
+          </g>
+        </svg>
+      </div>
+      <div id="routeLoadingTitle" class="route-loading-title">Формируем маршрут...</div>
+      <div id="routeLoadingSubtitle" class="route-loading-subtitle">Подготовка данных</div>
+      <div class="route-loading-track">
+        <div id="routeLoadingBar" class="route-loading-fill" style="width: 10%"></div>
+      </div>
+      <button id="btnCancelLoading" class="btn-link route-loading-cancel" type="button">Остановить</button>
+    </div>
+  </div>
+
+  <!-- Non-intrusive Startup Support Toast -->
+  <div id="supportToast" class="support-toast hidden" role="dialog" aria-label="Поддержать проект">
+    <div class="support-toast-icon" aria-hidden="true">☕</div>
+    <div class="support-toast-body">
+      <div class="support-toast-title">Проект помогает на смене?</div>
+      <div class="support-toast-text">Работает бесплатно и без рекламы — можно угостить автора кофе</div>
+    </div>
+    <div class="support-toast-actions">
+      <a
+        id="btnSupportToastGo"
+        href="https://pay.cloudtips.ru/p/71862a12"
+        target="_blank"
+        rel="noopener"
+        class="support-toast-btn"
+      >Поддержать</a>
+      <button id="btnSupportToastClose" class="support-toast-close" type="button" aria-label="Закрыть">✕</button>
+    </div>
+  </div>
+
+  <!-- Visual Guide Modal -->
+  <div id="guideModal" class="guide-modal hidden" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
+    <div class="guide-card">
+      <div class="guide-header">
+        <div>
+          <h2 id="guideModalTitle">📖 Быстрый гид по <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
+          <p>Коротко о главном — чтобы смена прошла без опозданий и лишнего пробега</p>
+        </div>
+        <button id="btnCloseGuide" class="guide-close" type="button" aria-label="Закрыть гайд">✕</button>
+      </div>
+
+      <div class="guide-body">
+        <div class="guide-step">
+          <div class="guide-step-num">1</div>
+          <div class="guide-step-content">
+            <h3>Загрузите PDF и включите маршрут</h3>
+            <p>Нажмите <strong>«Выбрать PDF файл»</strong> — приложение само считает адреса, заказы, интервалы, суммы и телефоны. Затем нажмите кнопку <strong>«🧭 Маршрут»</strong> в правом верхнем углу карты, чтобы построить порядок объезда и узнать примерное расстояние.</p>
+          </div>
+        </div>
+
+        <div class="guide-step">
+          <div class="guide-step-num">2</div>
+          <div class="guide-step-content">
+            <h3>Как читать маркеры на карте</h3>
+            <div class="guide-visual-grid">
+              <div class="guide-visual-item">
+                <span class="custom-pin" style="width:28px;height:28px;background:#0057ff;flex-shrink:0;">12</span>
+                <span><strong>Круглый маркер</strong> — обычный интервал. Номер внутри — порядок объезда от склада.</span>
+              </div>
+              <div class="guide-visual-item">
+                <span class="custom-pin is-short-window" style="width:32px;height:32px;background:#16a34a;flex-shrink:0;">3</span>
+                <span><strong>Квадратный и крупнее</strong> — короткий <strong>часовой</strong> интервал (в приоритете).</span>
+              </div>
+              <div class="guide-visual-item">
+                <span class="custom-pin is-outlier" style="width:28px;height:28px;background:#ea580c;flex-shrink:0;">23</span>
+                <span><strong>Красное кольцо</strong> — дальний («чужой») район, стыкуется на границе интервалов.</span>
+              </div>
+              <div class="guide-visual-item">
+                <span class="guide-wh-badge">🏭</span>
+                <span><strong>Склад старта и финиша</strong> — его можно переставить кнопкой «Склад» на карте.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="guide-step">
+          <div class="guide-step-num">3</div>
+          <div class="guide-step-content">
+            <h3>Живой светофор и пересчёт смены</h3>
+            <div class="guide-traffic-preview">
+              <span class="guide-dot green"></span> Запас есть
+              <span class="guide-dot yellow"></span> Впритык (&le;30 мин)
+              <span class="guide-dot red"></span> Опоздание
+            </div>
+            <p>Сверху видно прогноз по текущей волне и время возврата на склад. Как только нажимаете <strong>«Доставить»</strong>, маршрут пересчитывается от вашего текущего места и времени.</p>
+          </div>
+        </div>
+
+        <div class="guide-step">
+          <div class="guide-step-num">4</div>
+          <div class="guide-step-content">
+            <h3>Кнопки в карточке заказа</h3>
+            <div class="guide-btn-row">
+              <span class="guide-mini-btn">🧭 Навигатор</span>
+              <span class="guide-mini-btn sms">💬 СМС</span>
+              <span class="guide-mini-btn">📍 Переместить</span>
+              <span class="guide-mini-btn">🔍 Поиск</span>
+            </div>
+            <p><strong>Навигатор</strong> строит путь до дома, <strong>СМС</strong> готовит сообщение клиенту с расчётным временем прибытия, а <strong>Переместить</strong> и кнопка <strong>«🔍 Поиск»</strong> на карте позволяют быстро найти нужный дом по адресу и переставить точку вручную (сохранится навсегда).</p>
+          </div>
+        </div>
+
+        <div class="guide-step">
+          <div class="guide-step-num">5</div>
+          <div class="guide-step-content">
+            <h3>Удобная погрузка и фильтры</h3>
+            <p>Во вкладке <strong>«Маршрут»</strong> можно включить сортировку <strong>«Для погрузки»</strong> (в обратном порядке, чтобы первые заказы лежали ближе к двери), искать по адресу/телефону и скрывать выполненные.</p>
+          </div>
+        </div>
+
+        <div class="guide-disclaimer">
+          ℹ️ Данный сервис носит исключительно рекомендательный характер.
+        </div>
+      </div>
+
+      <div class="guide-footer">
+        <button id="btnGuideTryDemo" class="btn btn-secondary" type="button">👀 Попробовать на демо</button>
+        <button id="btnGuideOk" class="btn btn-primary" type="button">Всё понятно</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- What's New Modal (shown once per version update) -->
+  <div id="whatsNewModal" class="guide-modal hidden" role="dialog" aria-modal="true" aria-labelledby="whatsNewTitle">
+    <div class="guide-card whats-new-card">
+      <div class="guide-header whats-new-header">
+        <div>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 0.073</span>
+          <h2 id="whatsNewTitle">✨ Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
+        </div>
+        <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="guide-body">
+        <ul id="whatsNewList" class="whats-new-list"></ul>
+      </div>
+      <div class="guide-footer">
+        <button id="btnWhatsNewOk" class="btn btn-primary" type="button">Понятно, поехали!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <!-- App Entry -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
