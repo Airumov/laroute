@@ -28,6 +28,30 @@ export function haversineKm(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+// Реальный дорожный фактор: отношение дорожного пути к прямой.
+// Короткие перегоны — много поворотов, дворов и заездов во двор, длинные —
+// маршрут почти прямой. Раньше был фиксированный ×1.35 для всех дистанций.
+export function roadFactorKm(legKm) {
+  const k = Number.isFinite(legKm) ? Math.max(0, legKm) : 0;
+  const anchors = [
+    [0, 1.55],
+    [1, 1.4],
+    [2.5, 1.3],
+    [5, 1.22],
+    [10, 1.15]
+  ];
+  const last = anchors[anchors.length - 1];
+  if (k >= last[0]) return last[1];
+  for (let i = 1; i < anchors.length; i++) {
+    const [x1, y1] = anchors[i - 1];
+    const [x2, y2] = anchors[i];
+    if (k <= x2) {
+      return y1 + ((y2 - y1) * (k - x1)) / (x2 - x1);
+    }
+  }
+  return 1.35;
+}
+
 export function parseIntervalMinutes(intervalStr) {
   const match = (intervalStr || '').match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
   if (!match) return { start: 9 * 60, end: 21 * 60, duration: 12 * 60 };
@@ -243,7 +267,15 @@ export function analyzeOutliersAndRoute(
   let lastGeo = null;
 
   // ETA & fitting-time simulation (learned or default 25 km/h city average + serviceMinPerOrder per order, max 20m/stop)
-  const CITY_SPEED_KMH = Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
+  // Скорость может быть числом или функцией от длины перегона (км) — так «мозг»
+  // калибровки задаёт разную скорость для коротких и длинных переездов
+  const speedFor = (km) => {
+    if (typeof citySpeedKmh === 'function') {
+      const v = citySpeedKmh(km);
+      return Number.isFinite(v) && v >= 12 ? v : 25;
+    }
+    return Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
+  };
   let currentTime = isLive ? liveState.startTimeMin : shiftStartMin;
   let lateStopsCount = 0;
   let minSlackMin = Infinity;
@@ -259,8 +291,9 @@ export function analyzeOutliersAndRoute(
         }
         totalRouteKm += leg;
       }
-      // Road factor ~1.35x straight-line distance for realistic city travel time
-      const travelMin = (leg * 1.35 / CITY_SPEED_KMH) * 60;
+      // Дорожная дистанция — адаптивный фактор вместо фиксированного ×1.35:
+      // короткие перегоны извилистее, длинные — почти прямые
+      const travelMin = (leg * roadFactorKm(leg) / speedFor(leg)) * 60;
       const arrival = currentTime + travelMin;
       const win = parseIntervalMinutes(stop.primaryInterval);
       const serviceStart = Math.max(arrival, win.start);
@@ -297,7 +330,7 @@ export function analyzeOutliersAndRoute(
   let warehouseReturnTimeMin = Math.round(currentTime);
   if (lastGeo && warehouse?.lat != null) {
     returnKm = haversineKm(lastGeo.lat, lastGeo.lng, warehouse.lat, warehouse.lng);
-    const returnTravelMin = (returnKm * 1.35 / CITY_SPEED_KMH) * 60;
+    const returnTravelMin = (returnKm * roadFactorKm(returnKm) / speedFor(returnKm)) * 60;
     warehouseReturnTimeMin = Math.round(currentTime + returnTravelMin);
     if (returnToWarehouse) {
       totalRouteKm += returnKm;
@@ -305,7 +338,7 @@ export function analyzeOutliersAndRoute(
     }
   } else if (isLive && ordered.filter((s) => s.lat != null).length === 0 && startAnchor && warehouse?.lat != null) {
     returnKm = haversineKm(startAnchor.lat, startAnchor.lng, warehouse.lat, warehouse.lng);
-    warehouseReturnTimeMin = Math.round(currentTime + (returnKm * 1.35 / CITY_SPEED_KMH) * 60);
+    warehouseReturnTimeMin = Math.round(currentTime + (returnKm * roadFactorKm(returnKm) / speedFor(returnKm)) * 60);
   }
 
   const estimatedFinishMinutes = Math.round(currentTime);
@@ -779,7 +812,14 @@ function computeRecommendedOrder(
   const wh = endWarehouse?.lat != null && endWarehouse?.lng != null ? endWarehouse : null;
   let currentPoint = startPt;
   let simTime = startClockMin;
-  const CITY_SPEED_KMH = Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
+  // Скорость — число или функция от длины перегона (см. analyzeOutliersAndRoute)
+  const speedFor = (km) => {
+    if (typeof citySpeedKmh === 'function') {
+      const v = citySpeedKmh(km);
+      return Number.isFinite(v) && v >= 12 ? v : 25;
+    }
+    return Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
+  };
 
   const advanceClockAndAbsorb = (stop) => {
     const win = parseIntervalMinutes(stop.primaryInterval);
@@ -809,10 +849,10 @@ function computeRecommendedOrder(
         const detourKm = dToW + dWToStop - directKm;
         if (detourKm > maxDetourKm) continue;
 
-        const wLegMin = (dToW * 1.35 / CITY_SPEED_KMH) * 60;
+        const wLegMin = (dToW * roadFactorKm(dToW) / speedFor(dToW)) * 60;
         const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
         const wFinish = Math.max(simTime + wLegMin, wWin.start) + wService;
-        const stopLegAfterW = (dWToStop * 1.35 / CITY_SPEED_KMH) * 60;
+        const stopLegAfterW = (dWToStop * roadFactorKm(dWToStop) / speedFor(dWToStop)) * 60;
         const stopFinishEst = Math.max(wFinish + stopLegAfterW, win.start) + stopServiceDur;
 
         if (stopFinishEst <= win.end && dToW < bestWideDist) {
@@ -824,7 +864,7 @@ function computeRecommendedOrder(
       if (bestWideIdx === -1) break;
       const onWay = waveWide.splice(bestWideIdx, 1)[0];
       const onWayWin = parseIntervalMinutes(onWay.primaryInterval);
-      const onWayLegMin = (bestWideDist * 1.35 / CITY_SPEED_KMH) * 60;
+      const onWayLegMin = (bestWideDist * roadFactorKm(bestWideDist) / speedFor(bestWideDist)) * 60;
       const onWayService = Math.min(maxStopServiceMin, Math.max(1, onWay.orders.length) * serviceMinPerOrder);
       simTime = Math.max(simTime + onWayLegMin, onWayWin.start) + onWayService;
       route.push(onWay);
@@ -835,7 +875,7 @@ function computeRecommendedOrder(
     if (currentPoint) {
       leg = haversineKm(currentPoint.lat, currentPoint.lng, stop.lat, stop.lng);
     }
-    const travelMin = (leg * 1.35 / CITY_SPEED_KMH) * 60;
+    const travelMin = (leg * roadFactorKm(leg) / speedFor(leg)) * 60;
     const serviceStart = Math.max(simTime + travelMin, win.start);
     simTime = serviceStart + stopServiceDur;
     route.push(stop);
@@ -851,7 +891,7 @@ function computeRecommendedOrder(
         if (dNear > 0.7) continue;
         const wWin = parseIntervalMinutes(w.primaryInterval);
         const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
-        simTime = Math.max(simTime + (dNear * 1.35 / CITY_SPEED_KMH) * 60, wWin.start) + wService;
+        simTime = Math.max(simTime + (dNear * roadFactorKm(dNear) / speedFor(dNear)) * 60, wWin.start) + wService;
         route.push(w);
         currentPoint = w;
         waveWide.splice(i, 1);
@@ -903,7 +943,7 @@ function computeRecommendedOrder(
         }
       }
       const cand = openWave.stops[bestIdx];
-      const candLegMin = (bestDist * 1.35 / CITY_SPEED_KMH) * 60;
+      const candLegMin = (bestDist * roadFactorKm(bestDist) / speedFor(bestDist)) * 60;
       const candService = Math.min(Math.max(20, serviceMinPerOrder), Math.max(1, cand.orders.length) * serviceMinPerOrder);
       const afterCandTime = Math.max(simTime + candLegMin, openWave.t.start) + candService;
 
@@ -913,7 +953,7 @@ function computeRecommendedOrder(
         const d = haversineKm(cand.lat, cand.lng, ns.lat, ns.lng);
         if (d < minDistToNext) minDistToNext = d;
       }
-      const toNextMin = (minDistToNext * 1.35 / CITY_SPEED_KMH) * 60;
+      const toNextMin = (minDistToNext * roadFactorKm(minDistToNext) / speedFor(minDistToNext)) * 60;
       const nextStart = Math.max(afterCandTime + toNextMin, nextWave.t.start);
       // Add ~4 min per extra stop inside nextWave for internal hops
       const nextFinishEst = nextStart + nextWaveServiceMin + Math.max(0, nextWaveAllStops.length - 1) * 4;

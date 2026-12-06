@@ -77,13 +77,54 @@ function detectColumns(lines) {
         const bounds = found.map((col, idx) => {
           const left = idx === 0 ? -Infinity : (found[idx - 1].x + col.x) / 2;
           const right = idx === found.length - 1 ? Infinity : (col.x + found[idx + 1].x) / 2;
-          return { key: col.key, left, right };
+          return { key: col.key, left, right, headerX: col.x };
         });
         return { bounds, headerBottomY: minHeaderY - 6 };
       }
     }
   }
   return null;
+}
+
+// Уточнение границы «адрес | комментарии» по фактическим данным.
+// Заголовок «комментарии» отцентрован в ячейке, а содержимое прижато к левому
+// краю ячейки — центральная граница между центрами заголовков пропускала
+// короткие значения («1», «3, 1» — подъезд/этаж) в колонку «адрес»: адрес
+// читался как «Дом 1 38» вместо «Дом 38», и маркер вставал не туда.
+// Содержимое колонки комментариев всегда начинается с одного и того же x
+// (левый край ячейки) — берём самый левый такой токен и сдвигаем границу.
+function refineCommentBoundary(columnConfig, allLines) {
+  const addrB = columnConfig.bounds.find((b) => b.key === 'address');
+  if (!addrB || !Number.isFinite(addrB.right)) return;
+  const b0 = addrB.right;
+  const starts = [];
+  for (const line of allLines) {
+    // пропускаем шапку и метаданные (они ВЫШЕ таблицы, т.е. y >= headerBottomY)
+    if (line.y >= columnConfig.headerBottomY) continue;
+    for (const it of line.items) {
+      const t = (it.str || '').trim();
+      if (!t) continue;
+      const centerX = it.x + (it.w || 0) / 2;
+      // Кандидаты: токены, начинающиеся правее центра заголовка «адрес»,
+      // но с центром левее границы — это и есть «заблудшие» комменты
+      if (centerX >= addrB.headerX && centerX < b0 && it.x > addrB.headerX) starts.push(it.x);
+    }
+  }
+  if (!starts.length) return;
+  const minX = Math.min(...starts);
+  // Предохранитель: сдвигаем границу только если большинство кандидатов прижаты
+  // к одному левому краю (текст колонки прижат влево). При отцентрованном тексте
+  // края разъезжаются — тогда остаётся прежнее поведение
+  const atEdge = starts.filter((x) => x - minX <= 3).length;
+  if (atEdge < Math.max(2, Math.ceil(starts.length / 2))) return;
+  const candidate = minX - 4;
+  if (candidate > addrB.headerX && candidate < addrB.right) {
+    addrB.right = candidate;
+    // левую границу комментария тоже сдвигаем — иначе токены между старой
+    // и новой границей выпадут из обеих колонок
+    const comB = columnConfig.bounds.find((b) => b.key === 'comment');
+    if (comB) comB.left = candidate;
+  }
 }
 
 function extractMeta(lines, headerTopY) {
@@ -161,6 +202,7 @@ export async function parseRoutePdf(file) {
   let currentOrder = null;
   let pendingTop = { address: '', client: '', comment: '' };
 
+  const pagesLines = [];
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
@@ -172,6 +214,7 @@ export async function parseRoutePdf(file) {
     }));
 
     const lines = groupItemsByY(items, 5);
+    pagesLines.push(lines);
 
     if (pageNum === 1) {
       columnConfig = detectColumns(lines);
@@ -179,13 +222,19 @@ export async function parseRoutePdf(file) {
         meta = extractMeta(lines, columnConfig.headerBottomY + 20);
       }
     }
+  }
 
-    if (!columnConfig) {
-      throw new Error(
-        'Не удалось распознать таблицу маршрутного листа. Убедитесь, что PDF содержит колонки «заказ», «клиент», «адрес».'
-      );
-    }
+  if (!columnConfig) {
+    throw new Error(
+      'Не удалось распознать таблицу маршрутного листа. Убедитесь, что PDF содержит колонки «заказ», «клиент», «адрес».'
+    );
+  }
 
+  // Уточняем границу «адрес | комментарии» по данным со ВСЕХ страниц
+  refineCommentBoundary(columnConfig, pagesLines.flat());
+
+  for (let pageNum = 1; pageNum <= pagesLines.length; pageNum++) {
+    const lines = pagesLines[pageNum - 1];
     for (const line of lines) {
       if (pageNum === 1 && line.y >= columnConfig.headerBottomY) continue;
 

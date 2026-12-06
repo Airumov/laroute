@@ -1,5 +1,5 @@
 import { parseRoutePdf } from './pdfParser.js';
-import { geocodeStops, geocodeSingleAddress, setManualCoords } from './geocoder.js';
+import { geocodeStops, geocodeSingleAddress, setManualCoords, detectMainCity } from './geocoder.js';
 import {
   buildIntervalColorMap,
   groupOrdersIntoStops,
@@ -16,7 +16,7 @@ import {
   resetLearnerStats
 } from './routeLearner.js';
 import {
-  getReschedulePhones,
+  getReschedulePhoneHashes,
   matchStopRescheduleClient,
   matchOrderReschedulePhone
 } from './rescheduleClients.js';
@@ -30,6 +30,17 @@ const DEFAULT_WAREHOUSE = {
   address: 'Пермь, улица Чкалова, 7к',
   lat: 57.9847,
   lng: 56.2666
+};
+
+// Склады (утренний выезд / вечерний возврат) по городам: подставляются
+// автоматически при загрузке маршрутника. Координаты взяты из локальных
+// баз адресов — подстановка мгновенная и работает офлайн.
+const CITY_WAREHOUSES = {
+  'пермь': { address: 'Пермь, улица Чкалова, 7к', lat: 57.9847, lng: 56.2666 },
+  'уфа': { address: 'Уфа, улица Коралловая, 27', lat: 54.76979, lng: 55.95204 },
+  'челябинск': { address: 'Челябинск, улица 50 лет Октября, 13', lat: 55.27967, lng: 61.35364 },
+  'казань': { address: 'Казань, Горьковское шоссе, 53г, корп. 5', lat: 55.82506, lng: 49.01906 }
+  // Екатеринбург — адрес склада добавим позже
 };
 
 function loadWarehouse() {
@@ -54,6 +65,27 @@ function saveWarehouse(wh) {
   }
 }
 
+/** Подставляет склад выезда по определенному городу маршрутника. */
+function applyCityWarehouse(stops) {
+  try {
+    if (!Array.isArray(stops) || !stops.length) return;
+    const city = detectMainCity(stops);
+    if (!city) return;
+    const key = city.toLowerCase().replace(/ё/g, 'е').replace(/^(городской округ|город|гор|г)\s+/, '').trim();
+    const wh = CITY_WAREHOUSES[key];
+    if (!wh) return;
+    const current = (state.warehouse?.address || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const target = wh.address.trim().toLowerCase().replace(/ё/g, 'е');
+    if (current === target) return;
+    state.warehouse = { ...wh };
+    state.warehouseAutoSet = true;
+    saveWarehouse(state.warehouse);
+    console.log(`[laRoute] Город ${city}: склад выезда установлен автоматически: ${wh.address}`);
+  } catch {
+    // автоподстановка склада не критична
+  }
+}
+
 const state = {
   meta: null,
   orders: [],
@@ -70,6 +102,7 @@ const state = {
   serviceMinPerOrder: 10,
   shiftStartMin: 9 * 60,
   warehouse: loadWarehouse(),
+  warehouseAutoSet: false,
   returnToWarehouse: false,
   pickingStopId: null,
   openPopupStopId: null,
@@ -77,7 +110,7 @@ const state = {
   osrmLoading: false,
   lastDelivered: null,
   workMode: 'planning', // 'planning' | 'delivery'
-  reschedulePhones: getReschedulePhones(), // телефоны, часто переносящие заказы
+  reschedulePhoneHashes: getReschedulePhoneHashes(), // хеши телефонов, часто переносящих заказы
   isDemoRoute: false,
   doneOrders: loadDoneOrders(),
   removedOrders: loadRemovedOrders(),
@@ -668,7 +701,7 @@ function recalculateAnalysis() {
       s.isOutlier = false;
     }
     // Телефон из базы частых переносов — для пульсации маркера и плашки в карточке
-    s.hasReschedulePhone = matchStopRescheduleClient(s, state.reschedulePhones);
+    s.hasReschedulePhone = matchStopRescheduleClient(s, state.reschedulePhoneHashes);
   }
   const activeRouteStops = state.stops.filter((s) => !isStopCancelled(s));
   const doneStopIds = new Set(activeRouteStops.filter((s) => isStopDone(s)).map((s) => s.id));
@@ -689,7 +722,7 @@ function recalculateAnalysis() {
     state.serviceMinPerOrder,
     state.shiftStartMin,
     liveState,
-    getLearnedSpeedKmh()
+    (legKm) => getLearnedSpeedKmh(legKm)
   );
 }
 
@@ -806,6 +839,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   state.orders = data.orders.filter((o) => !state.removedOrders.has(o.orderId));
   state.intervalColors = buildIntervalColorMap(state.orders);
   state.stops = groupOrdersIntoStops(state.orders);
+  applyCityWarehouse(state.stops);
   if (restored?.stopsCoords?.length) {
     const coordMap = new Map(restored.stopsCoords.map((c) => [c.id, c]));
     for (const s of state.stops) {
@@ -950,11 +984,19 @@ function renderStatsAndFilters() {
 
   const lr = getLearnerStats();
   const learnerPct = Math.min(100, Math.round((lr.samples / lr.minSamples) * 100));
-  const learnerLabel = lr.active
-    ? `🧠 ~${lr.speedKmh} км/ч`
-    : `🧠 ${learnerPct}%`;
+  const bothBuckets = lr.shortSamples > 0 && lr.longSamples > 0;
+  const learnerLabel = lr.samples === 0
+    ? '🧠 0%'
+    : bothBuckets
+      ? `🧠 ~${Math.round(lr.shortSpeedKmh)}/${Math.round(lr.longSpeedKmh)} км/ч`
+      : lr.active
+        ? `🧠 ~${lr.speedKmh} км/ч`
+        : `🧠 ${learnerPct}%`;
+  const bucketInfo = bothBuckets
+    ? `короткие перегоны ~${Math.round(lr.shortSpeedKmh)} км/ч, длинные ~${Math.round(lr.longSpeedKmh)} км/ч`
+    : `средняя ~${lr.speedKmh} км/ч`;
   const learnerTitle = lr.active
-    ? `Обучено по ${lr.samples} реальным переходам (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
+    ? `Обучено по ${lr.samples} реальным переходам: ${bucketInfo} (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
     : `Идёт сбор замеров скорости в полях (${lr.samples} из ${lr.minSamples}, отсеяно: ${lr.rejectedCount}). Нажмите для сброса.`;
 
   if (els.btnLearnerStatus) {
@@ -1364,7 +1406,7 @@ function buildPopupElement(stop) {
       const done = state.doneOrders.has(o.orderId);
       const cancelled = state.cancelledOrders.has(o.orderId);
       const col = state.intervalColors[o.interval] || '#2563eb';
-      const oResched = matchOrderReschedulePhone(o, state.reschedulePhones);
+      const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
       return `
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
           <div><strong>${escapeHtml(o.client)}</strong>${
@@ -1647,7 +1689,7 @@ function renderList() {
       const ordersHtml = stop.orders
         .map((o) => {
           const oDone = state.doneOrders.has(o.orderId);
-          const oResched = matchOrderReschedulePhone(o, state.reschedulePhones);
+          const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
           return `
             <div class="order-subcard" style="${oDone ? 'opacity:0.55;' : ''}">
               <div class="order-row-top">
@@ -2033,7 +2075,11 @@ function renderSettings() {
           state.warehouse
             ? `✓ Склад сохранён: <strong>${escapeHtml(state.warehouse.address)}</strong> (${state.warehouse.lat.toFixed(
                 4
-              )}, ${state.warehouse.lng.toFixed(4)})`
+              )}, ${state.warehouse.lng.toFixed(4)})${
+                state.warehouseAutoSet
+                  ? ' · <span style="color:#2563eb;">установлен автоматически по маршрутнику</span>'
+                  : ''
+              }`
             : 'Склад не задан. Укажите адрес, чтобы строить маршрут от утреннего выезда.'
         }
       </div>
@@ -2074,6 +2120,7 @@ function renderSettings() {
       btnSaveWh.textContent = 'Сохранить';
       if (coords) {
         state.warehouse = { address: addr, lat: coords.lat, lng: coords.lng };
+        state.warehouseAutoSet = false;
         saveWarehouse(state.warehouse);
         recalculateAnalysis();
         renderAll();
@@ -2305,13 +2352,15 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.001',
+  version: 'v 1.007',
   changes: [
-    '<strong>🎨 Единый светлый стиль</strong> — полностью обновили внешний вид и навигацию: интервалы доставки — в парящих капсулах прямо над картой, длина маршрута — в кнопке «Маршрут», нижняя панель — парящая. Лишние кнопки убрали.',
-    '<strong>📊 Сводка смены</strong> — прогресс по точкам, заказам, пакам и вещям всегда перед глазами; сворачивается в шторку с 🚦 светофором и прогнозом по интервалам.',
-    '<strong>✏️ Кнопка «Удалить/Отменить» в карточке точки</strong> — в планировании удаляет лишнюю точку целиком (если клиент отменил или перенёс заказ до начала смены), в доставке превращается в «Отменить»: заказ помечается отменённым, но остаётся в статистике дня, маркер можно вернуть.',
-    '<strong>🔁 База «сложных» клиентов</strong> — если клиент часто переносит заказ в день доставки, его маркер мягко пульсирует в планировании, а в карточке горит бейдж «Часто переносит». Таких клиентов видно сразу после загрузки маршрутного листа.',
-    'Мелкий фикс: обновлён гайд «Как пользоваться»; поиск перенесён к нижней панели карты; база домов Перми долита; в сборку вернулись иконка приложения и фоновые картинки (assets).'
+    '<strong>🌍 Уфа, Челябинск, Екатеринбург — теперь офлайн</strong> — полные локальные базы адресов (~60 000 домов в каждом); город определяется автоматически по адресам маршрутника, файл города подгружается только при первом обращении.',
+    'Мелкий фикс: ручной поиск адреса понимает город в строке — «Уфа, ул. Ленина, 5» найдёт точку в Уфе, а не в радиусе Перми.',
+    '<strong>🔒 База частых переносов обезличена</strong> — на GitHub (в коде) номера теперь хранятся в виде SHA-256 хешей: сами номера не публикуются, а приложение по-прежнему находит этих клиентов по телефону. База пополнена, старые данные на устройстве мигрируют автоматически.',
+    'Мелкий фикс: адреса из маршрутника больше не портятся цифрами из колонки «комментарии» — подъезд/этаж (например «1» у Татьяны Барамзиной, 38) проваливались в адрес («Дом 1 38»), и маркер вставал не туда.',
+    'Мелкий фикс: добавлена офлайн-база адресов Казани (~71 500 домов).',
+    'Мелкий фикс: адрес склада выезда подставляется автоматически — при загрузке маршрутника определяется город и склад сохраняется в настройках (вкладка 4).',
+    'ℹ️ Новые города (Уфа, Челябинск, Екатеринбург, Казань) пока работают в тестовом режиме: если маркер встанет не туда — используйте 📍 Переместить или 🔍 Поиск.'
   ]
 };
 

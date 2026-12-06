@@ -100,6 +100,53 @@ async function getLocalDb() {
   return localDbPromise;
 }
 
+// Офлайн-базы других городов: файлы data/<city>_addresses.json.
+// Грузятся лениво при первом обращении к адресу из соответствующего города
+// и сливаются в общий Map с ключами «город|улица» (то же соглашение, что
+// уже использовалось для Кондратово/Фролов).
+const EXTRA_CITY_FILES = {
+  'уфа': './data/ufa_addresses.json',
+  'челябинск': './data/chelyabinsk_addresses.json',
+  'екатеринбург': './data/ekaterinburg_addresses.json',
+  'казань': './data/kazan_addresses.json'
+};
+const extraCityPromises = {};
+
+function cleanCityName(cityRaw) {
+  return (cityRaw || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/^(городской округ|город|гор|г)\s+/, '')
+    .trim();
+}
+
+async function ensureCityDb(cityRaw, db) {
+  if (!db) return db;
+  const cityKey = cleanCityName(cityRaw);
+  const file = EXTRA_CITY_FILES[cityKey];
+  if (!file) return db;
+  if (!extraCityPromises[cityKey]) {
+    extraCityPromises[cityKey] = fetch(file)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw) => {
+        if (raw) {
+          for (const [street, houses] of Object.entries(raw)) {
+            const normStreet = street.toLowerCase().replace(/ё/g, 'е');
+            const target = db.get(`${cityKey}|${normStreet}`) || {};
+            for (const [h, pt] of Object.entries(houses)) {
+              const normH = h.toLowerCase().replace(/\s+/g, '');
+              if (!(normH in target)) target[normH] = pt;
+            }
+            db.set(`${cityKey}|${normStreet}`, target);
+          }
+        }
+        return db;
+      })
+      .catch(() => db);
+  }
+  return extraCityPromises[cityKey];
+}
+
 function findHouseInMap(houses, targetHouse) {
   if (!houses || !targetHouse) return null;
   const h = normalizeHouse(targetHouse);
@@ -127,13 +174,12 @@ function getStreetCenterFromMap(houses) {
   return { lat: mid[0], lng: mid[1], isExact: false };
 }
 
-async function lookupLocalDb(rawAddress, mainCity) {
-  const db = await getLocalDb();
-  if (!db) return null;
-
+export async function lookupLocalDb(rawAddress, mainCity) {
   const clean = normalizeAddressForGrouping(rawAddress);
   const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
   const cityRaw = (parts[0] || mainCity || '').toLowerCase().replace(/ё/g, 'е').replace(/^деревня\s+|^село\s+/i, '').trim();
+  const db = await ensureCityDb(cityRaw, await getLocalDb());
+  if (!db) return null;
   const streetPart = parts[1] || '';
   const housePart = parts[2] || '';
   const streetKey = normalizeStreetKey(streetPart);
@@ -229,7 +275,7 @@ export function normalizeAddressForGrouping(rawAddress) {
   return segs.slice(0, keep).join(', ');
 }
 
-function detectMainCity(stops) {
+export function detectMainCity(stops) {
   const counts = new Map();
   for (const s of stops) {
     const norm = normalizeAddressForGrouping(s.rawAddress);
@@ -569,7 +615,8 @@ export async function geocodeSingleAddress(rawAddress, hintCity = '') {
   if (!clean) return null;
 
   const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
-  const city = hintCity || parts[0] || '';
+  const cityRaw0 = (parts[0] || '').toLowerCase().replace(/ё/g, 'е');
+  const city = cityRaw0 === 'пермь' || EXTRA_CITY_FILES[cityRaw0] ? parts[0] : hintCity || '';
   const streetPart = parts[1] || '';
   const housePart = parts[2] || '';
   const streetTokens = extractStreetTokens(streetPart);

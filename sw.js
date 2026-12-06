@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v1001';
+const CACHE_NAME = 'routemap-pwa-v1007';
 const ASSETS = [
   './',
   './index.html',
@@ -19,7 +19,11 @@ const ASSETS = [
   './js/osrmRouter.js',
   './js/demoData.js',
   './data/perm_addresses.json',
-  './data/perm_addon.json'
+  './data/perm_addon.json',
+  './data/ufa_addresses.json',
+  './data/chelyabinsk_addresses.json',
+  './data/ekaterinburg_addresses.json',
+  './data/kazan_addresses.json'
 ];
 
 self.addEventListener('install', (event) => {
