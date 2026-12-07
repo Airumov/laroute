@@ -2681,3 +2681,157 @@ html, body {
     min-width: 25px;
   }
 }
+
+/* ---------- SVG-иконки: единый линейный набор ---------- */
+.ic {
+  width: 15px;
+  height: 15px;
+  vertical-align: -2.5px;
+  flex-shrink: 0;
+}
+.badge .ic { width: 13px; height: 13px; vertical-align: -2.5px; }
+.btn-sm .ic,
+.btn-refresh-eta .ic,
+.icon-btn .ic,
+.guide-mini-btn .ic,
+.btn-stop-cancel .ic,
+.btn-stop-deliver .ic,
+.btn-stop-restore .ic,
+.btn-mark-done .ic,
+.support-link .ic {
+  width: 14px;
+  height: 14px;
+  vertical-align: -3px;
+}
+.fab-pill .ic,
+.btn-pdf .ic,
+.btn-telemost .ic,
+.mode-pill .ic {
+  width: 15px;
+  height: 15px;
+  vertical-align: -3px;
+}
+.panel-card h3 .ic {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.btn .ic { vertical-align: -2.5px; }
+.btn-lg .ic { width: 17px; height: 17px; vertical-align: -3px; }
+.stop-num .ic { width: 16px; height: 16px; }
+.custom-pin .ic,
+.warehouse-pin .ic,
+.guide-wh-badge .ic {
+  color: #fff;
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+.support-toast-icon .ic { width: 20px; height: 20px; vertical-align: middle; }
+.ic-live { color: #16a34a; }
+.ic-live .ic { width: 12px; height: 12px; vertical-align: -1.5px; }
+.empty-hints .ic { width: 13px; height: 13px; vertical-align: -2px; color: #16a34a; }
+.ic-help {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.3;
+  color: var(--text);
+}
+
+/* ---------- redesign23: капсулы — пилюли, парящие над картой ---------- */
+.filter-row {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 600;
+  pointer-events: none;
+  margin: 0;
+  padding: 10px 0 6px;
+  gap: 8px;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.filter-pill {
+  pointer-events: auto;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+  background: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 6px 11px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+.filter-pill .dot { width: 8px; height: 8px; }
+.filter-pill.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+.filter-pill.outlier-pill { background: #ffffff; color: var(--danger); }
+.filter-pill.outlier-pill.active { background: var(--danger); color: #fff; border-color: transparent; }
+
+/* ---------- переключение вкладок: статус-бар и светофор — только на карте ---------- */
+.topbar {
+  position: relative;
+  z-index: 40;
+}
+
+/* шапка визуально прозрачная, но непрозрачная по факту — сводка уезжает ЗА неё */
+.topbar {
+  background: var(--bg) !important;
+}
+
+.controls-bar {
+  transition: margin-top 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.summary-strip {
+  transition: opacity 0.24s ease;
+}
+
+.controls-bar.tab-away .summary-strip {
+  opacity: 0;
+}
+.map-glass-top,
+.map-glass-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 650;
+  pointer-events: none;
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.map-glass-top {
+  top: 0;
+  height: 84px;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.16) 40%, rgba(255, 255, 255, 0) 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+}
+.map-glass-bottom {
+  bottom: 0;
+  height: 84px;
+  background: linear-gradient(to top, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.16) 40%, rgba(255, 255, 255, 0) 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+}
+
+/* ---------- redesign23: карточка «Команда» ---------- */
+.team-credits {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  text-align: center;
+}
+.team-credits .team-mental {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-style: italic;
+}

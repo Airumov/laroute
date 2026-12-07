@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v1007';
+const CACHE_NAME = 'routemap-pwa-v1015';
 const ASSETS = [
   './',
   './index.html',
@@ -23,7 +23,9 @@ const ASSETS = [
   './data/ufa_addresses.json',
   './data/chelyabinsk_addresses.json',
   './data/ekaterinburg_addresses.json',
-  './data/kazan_addresses.json'
+  './data/kazan_addresses.json',
+  './data/samara_addresses.json',
+  './data/nnovgorod_addresses.json'
 ];
 
 self.addEventListener('install', (event) => {
