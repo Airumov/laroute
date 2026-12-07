@@ -29,18 +29,18 @@
     <header class="topbar">
       <div id="brandHomeBtn" class="brand">
         <div class="brand-text">
-          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.012</span></h1>
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.007</span></h1>
           <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
 
       <div id="topbarActions" class="topbar-actions hidden">
         <button id="btnGuideTop" class="icon-btn" type="button" title="Как пользоваться приложением">
-          <svg class="ic ic-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 8.2a3.1 3.1 0 113.5 3.2c-.7.3-1.2.8-1.2 1.8M12 16.9v.4"/></svg>
+          ❓
         </button>
         <button id="btnLearnerStatus" class="icon-btn learner-btn" type="button" title="Локальное обучение темпу"></button>
         <label class="btn-pdf file-btn" for="pdfInput">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9.5 12h5M9.5 16h5"/></svg> PDF
+          📄 PDF
           <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />
         </label>
       </div>
@@ -83,8 +83,6 @@
 
     <!-- Main Content Area -->
     <main class="main-content">
-      <div class="map-glass-top hidden" aria-hidden="true"></div>
-      <div class="map-glass-bottom hidden" aria-hidden="true"></div>
 
       <!-- Empty State -->
       <div id="emptyState" class="empty-state">
@@ -100,22 +98,25 @@
           </p>
           <div class="empty-actions">
             <button id="btnResumeRoute" class="btn btn-resume btn-lg hidden" type="button">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 5.8l9.5 6.2-9.5 6.2z"/></svg> Продолжить
+              ▶ Продолжить
             </button>
             <label class="btn btn-primary btn-lg file-btn" for="pdfInput">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9.5 12h5M9.5 16h5"/></svg> Выбрать PDF файл
+              📄 Выбрать PDF файл
             </label>
             <button id="btnDemoEmpty" class="btn btn-secondary btn-lg" type="button">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 12S6.2 6 12 6s9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6z"/><circle cx="12" cy="12" r="2.7"/></svg> Посмотреть на демо-данных
+              👀 Посмотреть на демо-данных
             </button>
             <button id="btnGuideEmpty" class="btn btn-secondary btn-lg" type="button">
-              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v14.5H6.5A2.5 2.5 0 004 20zM4 18.5V20M8 7.5h8"/></svg> Как пользоваться
+              📖 Как пользоваться
             </button>
           </div>
           <div class="empty-hints">
-            <span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg> Работает локально на телефоне и ПК</span>
-            <span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg> Группировка по адресам и интервалам</span>
-            <span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg> Поиск «чужих» районов и порядок объезда</span>
+            <span>✓ Работает локально на телефоне и ПК</span>
+            <span>✓ Группировка по адресам и интервалам</span>
+            <span>✓ Поиск «чужих» районов и порядок объезда</span>
+          </div>
+          <div class="support-footer">
+            <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">☕ Поддержать проект</a>
           </div>
         </div>
       </div>
@@ -128,13 +129,13 @@
         <div id="mapSearchBox" class="map-search-box hidden">
           <input id="mapSearchInput" type="search" placeholder="Найти улицу и дом на карте..." autocomplete="off" />
           <button id="btnMapSearchGo" class="map-search-go" type="button">Найти</button>
-          <button id="btnMapSearchClose" class="map-search-close" type="button" aria-label="Закрыть поиск"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          <button id="btnMapSearchClose" class="map-search-close" type="button" aria-label="Закрыть поиск"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg></button>
         </div>
 
         <!-- Floating Map Controls -->
         <div class="map-floating-controls">
           <button id="btnToggleRoute" class="fab-pill" type="button" title="Показать рекомендуемый маршрут по дорогам">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M15.3 8.7l-1.9 4.7-4.7 1.9 1.9-4.7z"/></svg> Маршрут
+            🧭 Маршрут
           </button>
         </div>
 
@@ -244,7 +245,7 @@
 
   <!-- Non-intrusive Startup Support Toast -->
   <div id="supportToast" class="support-toast hidden" role="dialog" aria-label="Поддержать проект">
-    <div class="support-toast-icon" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.2S4.7 15.7 3 11.4A5.1 5.1 0 0112 6.9a5.1 5.1 0 019 4.5c-1.7 4.3-9 8.8-9 8.8z"/></svg></div>
+    <div class="support-toast-icon" aria-hidden="true">☕</div>
     <div class="support-toast-body">
       <div class="support-toast-title">Проект помогает на смене?</div>
       <div class="support-toast-text">Работает бесплатно и без рекламы — можно угостить автора кофе</div>
@@ -257,7 +258,7 @@
         rel="noopener"
         class="support-toast-btn"
       >Поддержать</a>
-      <button id="btnSupportToastClose" class="support-toast-close" type="button" aria-label="Закрыть"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <button id="btnSupportToastClose" class="support-toast-close" type="button" aria-label="Закрыть">✕</button>
     </div>
   </div>
 
@@ -266,10 +267,10 @@
     <div class="guide-card">
       <div class="guide-header">
         <div>
-          <h2 id="guideModalTitle"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v14.5H6.5A2.5 2.5 0 004 20zM4 18.5V20M8 7.5h8"/></svg> Быстрый гид по <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
+          <h2 id="guideModalTitle">📖 Быстрый гид по <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
           <p>Коротко о главном — чтобы смена прошла без опозданий и лишнего пробега</p>
         </div>
-        <button id="btnCloseGuide" class="guide-close" type="button" aria-label="Закрыть гайд"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <button id="btnCloseGuide" class="guide-close" type="button" aria-label="Закрыть гайд">✕</button>
       </div>
 
       <div class="guide-body">
@@ -299,11 +300,11 @@
                 <span><strong>Оранжевое кольцо</strong> — дальний («чужой») район, стыкуется на границе интервалов.</span>
               </div>
               <div class="guide-visual-item">
-                <span class="guide-wh-badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.5M20.5 6H9.5a5.5 5.5 0 00-5.5 5.5M7 21.5L3.5 18 7 14.5M3.5 18h11a5.5 5.5 0 005.5-5.5"/></svg></span>
+                <span class="guide-wh-badge">🔁</span>
                 <span><strong>Пульсирующий маркер или бейдж «🔁 Часто переносит»</strong> — клиент из базы «сложных»: часто переносит заказ в день доставки. Видно сразу после загрузки маршрутного листа.</span>
               </div>
               <div class="guide-visual-item">
-                <span class="guide-wh-badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 20.5V9.2l8.5-4.7 8.5 4.7v11.3M8.5 20.5v-5.6h7v5.6M8.5 14.9h7"/></svg></span>
+                <span class="guide-wh-badge">🏭</span>
                 <span><strong>Склад старта и финиша</strong> — адрес задаётся во вкладке <strong>«Настройки»</strong> и сохраняется между сменами.</span>
               </div>
             </div>
@@ -329,10 +330,10 @@
           <div class="guide-step-content">
             <h3>Кнопки в карточке заказа</h3>
             <div class="guide-btn-row">
-              <span class="guide-mini-btn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M15.3 8.7l-1.9 4.7-4.7 1.9 1.9-4.7z"/></svg> Навигатор</span>
-              <span class="guide-mini-btn sms"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.5a8 8 0 01-11.4 7.2L4 20l1.3-4.1A8 8 0 1120.5 11.5z"/></svg> СМС</span>
-              <span class="guide-mini-btn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.4-5.1-6.4-9.9A6.4 6.4 0 0112 4.6a6.4 6.4 0 016.4 6.5c0 4.8-6.4 9.9-6.4 9.9z"/><circle cx="12" cy="11" r="2.1"/></svg> Переместить</span>
-              <span class="guide-mini-btn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.3"/><path d="M15.8 15.8l4.4 4.4"/></svg> Поиск</span>
+              <span class="guide-mini-btn">🧭 Навигатор</span>
+              <span class="guide-mini-btn sms">💬 СМС</span>
+              <span class="guide-mini-btn">📍 Переместить</span>
+              <span class="guide-mini-btn">🔍 Поиск</span>
             </div>
             <p><strong>Навигатор</strong> строит путь до дома. <strong>СМС</strong> готовит сообщение клиенту: в планировании — уточнение актуальности заказа на завтра, в доставке — расчётное время прибытия; режим переключается после первой «Доставить» или во вкладке «Настройки». <strong>Переместить</strong> и кнопка <strong>«🔍 Поиск»</strong> на карте (внизу, над нижней панелью) позволяют быстро найти нужный дом по адресу и переставить точку вручную (сохранится навсегда).</p>
             <p>В попапе точки рядом с <strong>«✓ Доставить»</strong> есть <strong>«🗑 Удалить»</strong> и <strong>«✕ Отменить»</strong>: в планировании «Удалить» снимает отменённый или перенесённый заказ с карты и из расчётов до конца дня, в доставке «Отменить» помечает заказ отменённым — он остаётся в статистике дня, маркер можно вернуть.</p>
@@ -348,12 +349,12 @@
         </div>
 
         <div class="guide-disclaimer">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v4.8M12 16v.4"/></svg> Данный сервис носит исключительно рекомендательный характер.
+          ℹ️ Данный сервис носит исключительно рекомендательный характер.
         </div>
       </div>
 
       <div class="guide-footer">
-        <button id="btnGuideTryDemo" class="btn btn-secondary" type="button"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 12S6.2 6 12 6s9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6z"/><circle cx="12" cy="12" r="2.7"/></svg> Попробовать на демо</button>
+        <button id="btnGuideTryDemo" class="btn btn-secondary" type="button">👀 Попробовать на демо</button>
         <button id="btnGuideOk" class="btn btn-primary" type="button">Всё понятно</button>
       </div>
     </div>
@@ -364,10 +365,10 @@
     <div class="guide-card whats-new-card">
       <div class="guide-header whats-new-header">
         <div>
-          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.012</span>
-          <h2 id="whatsNewTitle">Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.007</span>
+          <h2 id="whatsNewTitle">✨ Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
         </div>
-        <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть">✕</button>
       </div>
       <div class="guide-body">
         <ul id="whatsNewList" class="whats-new-list"></ul>

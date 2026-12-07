@@ -21,46 +21,6 @@ import {
   matchOrderReschedulePhone
 } from './rescheduleClients.js';
 
-// ---------- SVG-иконки: единый линейный набор (stroke, currentColor) ----------
-const IC_PATHS = {
-  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  trash: '<path d="M4 7h16M10 7V5.5A1.5 1.5 0 0111.5 4h1A1.5 1.5 0 0114 5.5V7M6.5 7l1 12.5h9L17.5 7M10.5 10.5v6M13.5 10.5v6"/>',
-  undo: '<path d="M9 14l-4.2-4.2L9 5.6M5.2 9.8H13a6 6 0 016 6V17"/>',
-  compass: '<circle cx="12" cy="12" r="8.6"/><path d="M15.3 8.7l-1.9 4.7-4.7 1.9 1.9-4.7z"/>',
-  ruler: '<path d="M3.8 14.2L14.2 3.8l6 6L9.8 20.2zM8 10.2l1.8 1.8M11 7.2l1.8 1.8"/>',
-  pin: '<path d="M12 21s-6.4-5.1-6.4-9.9A6.4 6.4 0 0112 4.6a6.4 6.4 0 016.4 6.5c0 4.8-6.4 9.9-6.4 9.9z"/><circle cx="12" cy="11" r="2.1"/>',
-  box: '<path d="M4 8l8-4.2L20 8v8l-8 4.2L4 16zM4 8l8 4.2L20 8M12 12.2v8"/>',
-  warn: '<path d="M12 4.2L2.8 19.6h18.4L12 4.2zM12 10v4.2M12 16.9v.4"/>',
-  alert: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v4.8M12 16v.4"/>',
-  question: '<circle cx="12" cy="12" r="8.6"/><path d="M9.9 9.5a2.3 2.3 0 112.6 2.4c-.5.2-.9.6-.9 1.3M12 16.2v.3"/>',
-  repeat: '<path d="M17 2.5l3.5 3.5L17 9.5M20.5 6H9.5a5.5 5.5 0 00-5.5 5.5M7 21.5L3.5 18 7 14.5M3.5 18h11a5.5 5.5 0 005.5-5.5"/>',
-  chat: '<path d="M20.5 11.5a8 8 0 01-11.4 7.2L4 20l1.3-4.1A8 8 0 1120.5 11.5z"/>',
-  phone: '<path d="M5.2 4.2h3.4l1.4 3.8-2 1.6a11.5 11.5 0 006.4 6.4l1.6-2 3.8 1.4v3.4a1.4 1.4 0 01-1.6 1.4A15.9 15.9 0 013.8 5.8a1.4 1.4 0 011.4-1.6z"/>',
-  warehouse: '<path d="M3.5 20.5V9.2l8.5-4.7 8.5 4.7v11.3M8.5 20.5v-5.6h7v5.6M8.5 14.9h7"/>',
-  flag: '<path d="M5.5 21V4.5M5.5 4.5h11.5l-2.4 3.8 2.4 3.8H5.5"/>',
-  clock: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.5V12l3.4 2"/>',
-  refresh: '<path d="M19.8 11.2A8 8 0 103.9 12.6M20.5 4.5v6.7h-6.7"/>',
-  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5.5 14.5V6.2A1.7 1.7 0 017.2 4.5h8.3"/>',
-  truck: '<path d="M2.5 7.5H13v8.5H2.5zM13 10.5h3.8l3.7 3.3v2.2H13M6.8 19a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4zM17.3 19a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4z"/>',
-  clipboard: '<rect x="6" y="5" width="12" height="15.5" rx="2"/><path d="M9.5 5a2 2 0 012-2h1a2 2 0 012 2M9.5 10h5M9.5 13.5h5M9.5 17h3"/>',
-  bolt: '<path d="M13.2 3L5.5 13.6h5.1L9.8 21l7.7-10.6h-5.1z"/>',
-  video: '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10.6l5.5-3v8.8l-5.5-3"/>',
-  users: '<circle cx="9" cy="8.6" r="3.1"/><path d="M3.8 20a5.4 5.4 0 0110.4 0M15.3 6.2a3.1 3.1 0 010 4.9M16.8 20h3.4a5 5 0 00-3.8-4.7"/>',
-  heart: '<path d="M12 20.2S4.7 15.7 3 11.4A5.1 5.1 0 0112 6.9a5.1 5.1 0 019 4.5c-1.7 4.3-9 8.8-9 8.8z"/>',
-  doc: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9.5 12h5M9.5 16h5"/>',
-  eye: '<path d="M2.8 12S6.2 6 12 6s9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6z"/><circle cx="12" cy="12" r="2.7"/>',
-  book: '<path d="M4 5.5A2.5 2.5 0 016.5 3H20v14.5H6.5A2.5 2.5 0 004 20zM4 18.5V20M8 7.5h8"/>',
-  play: '<path d="M8.5 5.8l9.5 6.2-9.5 6.2z"/>',
-  point: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
-  edit: '<path d="M4.5 19.5l4.2-.9 9.4-9.4a2.1 2.1 0 00-3-3l-9.4 9.4zM14 6.6l2.9 2.9"/>',
-  search: '<circle cx="11" cy="11" r="6.3"/><path d="M15.8 15.8l4.4 4.4"/>',
-  chart: '<path d="M5 20v-6M10 20V8M15 20v-9M20 20v-4"/>'
-};
-const ic = (name, cls = 'ic') =>
-  `<svg class="${cls}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC_PATHS[name] || ''}</svg>`;
-// ---------- конец SVG-иконки ----------
-
 const DONE_STORAGE_KEY = 'routemap_done_orders_v1';
 const REMOVED_STORAGE_KEY = 'routemap_removed_orders_v1';
 const DAILY_SESSION_KEY = 'routemap_daily_session_v1';
@@ -75,16 +35,12 @@ const DEFAULT_WAREHOUSE = {
 // Склады (утренний выезд / вечерний возврат) по городам: подставляются
 // автоматически при загрузке маршрутника. Координаты взяты из локальных
 // баз адресов — подстановка мгновенная и работает офлайн.
-const WAREHOUSE_NNOVGOROD = { address: 'Нижний Новгород, улица Народная, 41д к1', lat: 56.33275, lng: 43.91947 };
 const CITY_WAREHOUSES = {
   'пермь': { address: 'Пермь, улица Чкалова, 7к', lat: 57.9847, lng: 56.2666 },
   'уфа': { address: 'Уфа, улица Коралловая, 27', lat: 54.76979, lng: 55.95204 },
-  'челябинск': { address: 'Челябинск, улица Карла Маркса, 131', lat: 55.16495, lng: 61.39424 },
-  'казань': { address: 'Казань, Горьковское шоссе, 53г, корп. 5', lat: 55.82506, lng: 49.01906 },
-  'екатеринбург': { address: 'Екатеринбург, улица Совхозная, 16', lat: 56.91007, lng: 60.62875 },
-  'самара': { address: 'Самара, улица Авроры, 110 к1', lat: 53.19394, lng: 50.19017 },
-  'нижний новгород': WAREHOUSE_NNOVGOROD,
-  'н. новгород': WAREHOUSE_NNOVGOROD
+  'челябинск': { address: 'Челябинск, улица 50 лет Октября, 13', lat: 55.27967, lng: 61.35364 },
+  'казань': { address: 'Казань, Горьковское шоссе, 53г, корп. 5', lat: 55.82506, lng: 49.01906 }
+  // Екатеринбург — адрес склада добавим позже
 };
 
 function loadWarehouse() {
@@ -899,7 +855,6 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   recalculateAnalysis();
 
   els.emptyState.classList.add('hidden');
-  document.querySelectorAll('.map-glass-top, .map-glass-bottom').forEach((el) => el.classList.remove('hidden'));
   els.topbarActions?.classList.remove('hidden');
   els.controlsBar.classList.remove('hidden');
   els.bottomNav.classList.remove('hidden');
@@ -1131,14 +1086,14 @@ function renderStatsAndFilters() {
     els.trafficLightBar.innerHTML = `
       <div class="traffic-top" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <span>${zoneText}</span>
-        <button id="btnRefreshEta" class="btn-refresh-eta" type="button" title="Пересчитать на текущее время">${ic('refresh')} Обновить</button>
+        <button id="btnRefreshEta" class="btn-refresh-eta" type="button" title="Пересчитать на текущее время">🔄 Обновить</button>
       </div>
       <div class="traffic-track">
         <div class="traffic-marker" style="left:${markerPct.toFixed(0)}%;"></div>
       </div>
       ${ivForecastHtml ? `<div class="iv-forecast">${ivForecastHtml}</div>` : ''}
       <div class="traffic-bottom" style="flex-wrap:wrap;gap:4px 8px;">
-        <span>${ic('flag')} Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
+        <span>🏁 Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
       </div>
     `;
     const btnRefreshEta = document.getElementById('btnRefreshEta');
@@ -1168,10 +1123,10 @@ function renderStatsAndFilters() {
       <span class="live-status-text">
         ${
           state.lastDelivered
-            ? `<span class="ic-live">${ic('point')}</span> В пути от: <strong>${escapeHtml(state.lastDelivered.address)}</strong> (${formatMinutesAsTime(
+            ? `🟢 В пути от: <strong>${escapeHtml(state.lastDelivered.address)}</strong> (${formatMinutesAsTime(
                 state.lastDelivered.timeMin
               )})`
-            : `<span class="ic-live">${ic('point')}</span> Выполнено заказов: <strong>${doneCount} из ${totalOrders}</strong>`
+            : `🟢 Выполнено заказов: <strong>${doneCount} из ${totalOrders}</strong>`
         }
       </span>
       <button id="btnResetDone" class="btn-reset-done" type="button">Сбросить</button>
@@ -1220,7 +1175,7 @@ function renderStatsAndFilters() {
     pills.push(
       `<button class="filter-pill outlier-pill ${
         state.activeFilter === 'outlier' ? 'active' : ''
-      }" data-filter="outlier">${ic('warn')} Вне района (${outlierCount})</button>`
+      }" data-filter="outlier">⚠️ Вне района (${outlierCount})</button>`
     );
   }
 
@@ -1239,15 +1194,15 @@ function updateRouteButtonLabel() {
   const btn = els.btnToggleRoute;
   if (!btn) return;
   if (!state.showRouteLine) {
-    btn.innerHTML = ic('compass') + ' Маршрут';
+    btn.textContent = '🧭 Маршрут';
     return;
   }
   if (state.osrmLoading) {
-    btn.innerHTML = ic('compass') + ' Расчёт…';
+    btn.textContent = '🧭 Расчёт…';
   } else if (state.osrmRoute) {
-    btn.innerHTML = ic('compass') + ` ${state.osrmRoute.distanceKm.toFixed(1)} км`;
+    btn.textContent = `🧭 ${state.osrmRoute.distanceKm.toFixed(1)} км`;
   } else {
-    btn.innerHTML = ic('ruler') + ` ~${state.analysis.totalRouteKm.toFixed(1)} км`;
+    btn.textContent = `📏 ~${state.analysis.totalRouteKm.toFixed(1)} км`;
   }
 }
 
@@ -1281,13 +1236,13 @@ function renderMap() {
   if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
     const whIcon = L.divIcon({
       className: '',
-      html: `<div class="warehouse-pin" title="Склад старта">${ic('warehouse')}</div>`,
+      html: `<div class="warehouse-pin" title="Склад старта">🏭</div>`,
       iconSize: [34, 34],
       iconAnchor: [17, 17]
     });
     const whMarker = L.marker([state.warehouse.lat, state.warehouse.lng], { icon: whIcon, zIndexOffset: 1000 });
     whMarker.bindPopup(
-      `<div class="popup-card"><div class="popup-address">${ic('warehouse')} Постоянный склад (старт)</div><div>${escapeHtml(
+      `<div class="popup-card"><div class="popup-address">🏭 Постоянный склад (старт)</div><div>${escapeHtml(
         state.warehouse.address
       )}</div></div>`
     );
@@ -1343,12 +1298,12 @@ function renderMap() {
       const closed = done || cancelled;
       const label = state.showRouteLine
         ? done
-          ? ic('check')
+          ? '✓'
           : cancelled
-          ? ic('x')
+          ? '✕'
           : stop.recommendedIndex || ''
         : cancelled
-        ? ic('x')
+        ? '✕'
         : stop.orders.length > 1
         ? stop.orders.length
         : '';
@@ -1414,30 +1369,30 @@ function buildPopupElement(stop) {
   const stopDone = isStopDone(stop);
   const stopCancelled = isStopCancelled(stop);
   if (stopDone) {
-    badges.push(`<span class="badge badge-success">${ic('check')} Доставлен</span>`);
+    badges.push(`<span class="badge badge-success">✓ Доставлен</span>`);
   } else if (stopCancelled) {
-    badges.push(`<span class="badge badge-danger">${ic('x')} Отменён</span>`);
+    badges.push(`<span class="badge badge-danger">✕ Отменён</span>`);
   } else {
     badges.push(`<span class="badge badge-neutral">№${stop.recommendedIndex} по маршруту</span>`);
   }
-  badges.push(`<span class="badge badge-neutral">${ic('box')} ${stopPacks} пак.</span>`);
+  badges.push(`<span class="badge badge-neutral">📦 ${stopPacks} пак.</span>`);
   if (stop.etaMinutes != null) {
     const tStr = formatMinutesAsTime(stop.etaMinutes);
     if (stop.etaStatus === 'late') {
-      badges.push(`<span class="badge badge-eta badge-danger">${ic('alert')} ~${tStr} (+${stop.latenessMin}м)</span>`);
+      badges.push(`<span class="badge badge-eta badge-danger">❗ ~${tStr} (+${stop.latenessMin}м)</span>`);
     } else if (stop.etaStatus === 'tight') {
-      badges.push(`<span class="badge badge-eta badge-warning">${ic('clock')} ~${tStr} (впритык)</span>`);
+      badges.push(`<span class="badge badge-eta badge-warning">⏱ ~${tStr} (впритык)</span>`);
     } else {
-      badges.push(`<span class="badge badge-eta badge-success">${ic('clock')} ~${tStr}</span>`);
+      badges.push(`<span class="badge badge-eta badge-success">⏱ ~${tStr}</span>`);
     }
   }
   if (stop.isOutlier) {
     badges.push(
-      `<span class="badge badge-danger">${ic('warn')} Вне района (${stop.distFromCenterKm.toFixed(1)} км)</span>`
+      `<span class="badge badge-danger">⚠️ Вне района (${stop.distFromCenterKm.toFixed(1)} км)</span>`
     );
   }
   if (stop.hasReschedulePhone) {
-    badges.push(`<span class="badge badge-reschedule">${ic('repeat')} Часто переносит</span>`);
+    badges.push(`<span class="badge badge-reschedule">🔁 Часто переносит</span>`);
   }
   if (stop.hasMixedIntervals) {
     badges.push(`<span class="badge badge-warning">Разные интервалы</span>`);
@@ -1455,7 +1410,7 @@ function buildPopupElement(stop) {
       return `
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
           <div><strong>${escapeHtml(o.client)}</strong>${
-        oResched ? ' ' + ic('repeat') : ''
+        oResched ? ' 🔁' : ''
       } · <span style="color:${col};font-weight:700;">${escapeHtml(
         o.interval
       )}</span></div>
@@ -1466,14 +1421,14 @@ function buildPopupElement(stop) {
       }</div>
           ${
             o.comment
-              ? `<div style="font-size:12.5px;color:#334155;margin-top:3px;">${ic('chat')} ${escapeHtml(o.comment)}</div>`
+              ? `<div style="font-size:12.5px;color:#334155;margin-top:3px;">💬 ${escapeHtml(o.comment)}</div>`
               : ''
           }
           ${
             o.phone
               ? `<div style="margin-top:4px;"><a href="${cleanPhoneHref(
                   o.phone
-                )}" style="font-size:13px;font-weight:600;color:#2563eb;">${ic('phone')} ${escapeHtml(
+                )}" style="font-size:13px;font-weight:600;color:#2563eb;">📞 ${escapeHtml(
                   o.phone
                 )}</a></div>`
               : ''
@@ -1485,17 +1440,17 @@ function buildPopupElement(stop) {
 
   const decisionBarHtml =
     stopDone || stopCancelled
-      ? `<button type="button" class="btn-stop-restore" data-restore-stop="${stop.id}">${ic('undo')} Вернуть в маршрут</button>`
+      ? `<button type="button" class="btn-stop-restore" data-restore-stop="${stop.id}">↩ Вернуть в маршрут</button>`
       : state.workMode === 'planning'
         ? `<div class="popup-decision-row">
-          <button type="button" class="btn-stop-cancel" data-remove-stop="${stop.id}">${ic('trash')} Удалить</button>
-          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
+          <button type="button" class="btn-stop-cancel" data-remove-stop="${stop.id}">🗑 Удалить</button>
+          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">✓ Доставить${
           stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
         }</button>
         </div>`
         : `<div class="popup-decision-row">
-          <button type="button" class="btn-stop-cancel" data-cancel-stop="${stop.id}">${ic('x')} Отменить</button>
-          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
+          <button type="button" class="btn-stop-cancel" data-cancel-stop="${stop.id}">✕ Отменить</button>
+          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">✓ Доставить${
           stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
         }</button>
         </div>`;
@@ -1678,7 +1633,7 @@ function renderList() {
   }
 
   const loadingBannerHtml = isLoadingMode
-    ? `<div class="loading-banner">${ic('box')} <strong>Порядок погрузки в кузов (от глубины к двери):</strong> первыми грузите дальние точки маршрута, а первые точки доставки оставляйте ближе к выходу.</div>`
+    ? `<div class="loading-banner">📦 <strong>Порядок погрузки в кузов (от глубины к двери):</strong> первыми грузите дальние точки маршрута, а первые точки доставки оставляйте ближе к выходу.</div>`
     : '';
 
   els.stopsList.innerHTML =
@@ -1704,16 +1659,16 @@ function renderList() {
       if (stop.etaMinutes != null) {
         const tStr = formatMinutesAsTime(stop.etaMinutes);
         if (stop.etaStatus === 'late') {
-          badges.push(`<span class="badge badge-eta badge-danger">${ic('alert')} ~${tStr} (+${stop.latenessMin}м)</span>`);
+          badges.push(`<span class="badge badge-eta badge-danger">❗ ~${tStr} (+${stop.latenessMin}м)</span>`);
         } else if (stop.etaStatus === 'tight') {
-          badges.push(`<span class="badge badge-eta badge-warning">${ic('clock')} ~${tStr} (впритык)</span>`);
+          badges.push(`<span class="badge badge-eta badge-warning">⏱ ~${tStr} (впритык)</span>`);
         } else {
-          badges.push(`<span class="badge badge-eta badge-success">${ic('clock')} ~${tStr}</span>`);
+          badges.push(`<span class="badge badge-eta badge-success">⏱ ~${tStr}</span>`);
         }
       }
       if (stop.isOutlier) {
         badges.push(
-          `<span class="badge badge-danger">${ic('warn')} Вне района (${stop.distFromCenterKm?.toFixed(1)} км)</span>`
+          `<span class="badge badge-danger">⚠️ Вне района (${stop.distFromCenterKm?.toFixed(1)} км)</span>`
         );
       }
       if (stop.priorityReasons.length > 0) {
@@ -1725,10 +1680,10 @@ function renderList() {
         badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
       }
       if (stop.geocodeStatus === 'failed') {
-        badges.push(`<span class="badge badge-danger">${ic('question')} Адрес не найден на карте</span>`);
+        badges.push(`<span class="badge badge-danger">❓ Адрес не найден на карте</span>`);
       }
       if (stop.hasReschedulePhone) {
-        badges.push(`<span class="badge badge-reschedule">${ic('repeat')} Часто переносит</span>`);
+        badges.push(`<span class="badge badge-reschedule">🔁 Часто переносит</span>`);
       }
 
       const ordersHtml = stop.orders
@@ -1739,7 +1694,7 @@ function renderList() {
             <div class="order-subcard" style="${oDone ? 'opacity:0.55;' : ''}">
               <div class="order-row-top">
                 <span class="order-client">№${o.num} · ${escapeHtml(o.client)}${
-              oResched ? ' ' + ic('repeat') : ''
+              oResched ? ' 🔁' : ''
             }</span>
                 <span style="font-size:12px;font-weight:700;">${formatMoney(o.totalPrice)} (${
             o.totalQty
@@ -1750,11 +1705,11 @@ function renderList() {
                 ${o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''}
                 ${o.deliveryAttempts > 0 ? ` · попыток: ${o.deliveryAttempts}` : ''}
               </div>
-              ${o.comment ? `<div class="order-comment">${ic('chat')} ${escapeHtml(o.comment)}</div>` : ''}
+              ${o.comment ? `<div class="order-comment">💬 ${escapeHtml(o.comment)}</div>` : ''}
               <div class="stop-actions" style="margin-top:6px;">
                 ${
                   o.phone
-                    ? `<a class="btn-sm" href="${cleanPhoneHref(o.phone)}">${ic('phone')} ${escapeHtml(
+                    ? `<a class="btn-sm" href="${cleanPhoneHref(o.phone)}">📞 ${escapeHtml(
                         o.phone
                       )}</a>`
                     : ''
@@ -1762,7 +1717,7 @@ function renderList() {
                 <button class="btn-sm btn-mark-done ${oDone ? 'done-active' : ''}" data-done-order="${escapeHtml(
             o.orderId
           )}" type="button" style="margin-left:auto;">
-                  ${oDone ? ' ' + ic('check') + ' Доставлен' : 'Доставить'}
+                  ${oDone ? '✓ Доставлен' : 'Доставить'}
                 </button>
               </div>
             </div>
@@ -1775,7 +1730,7 @@ function renderList() {
           <div class="stop-header">
             <div class="stop-title-wrap">
               <span class="stop-num" style="background:${done ? '#16a34a' : cancelled ? '#94a3b8' : color};">${
-        done ? ic('check') : cancelled ? ic('x') : isLoadingMode ? idx + 1 : stop.recommendedIndex
+        done ? '✓' : cancelled ? '✕' : isLoadingMode ? idx + 1 : stop.recommendedIndex
       }</span>
               <div>
                 <div class="stop-address">${escapeHtml(stop.rawAddress)}</div>
@@ -1791,28 +1746,28 @@ function renderList() {
           <div class="stop-actions">
             ${
               stop.orders.length > 1 && !done
-                ? `<button class="btn-sm btn-mark-done" data-mark-all-list="${stop.id}" type="button" style="background:#eff6ff !important;color:#1d4ed8 !important;border-color:#93c5fd !important;">${ic('check')} Доставить все (${
+                ? `<button class="btn-sm btn-mark-done" data-mark-all-list="${stop.id}" type="button" style="background:#eff6ff !important;color:#1d4ed8 !important;border-color:#93c5fd !important;">✓ Доставить все (${
                     stop.orders.filter((o) => !state.doneOrders.has(o.orderId)).length
                   })</button>`
                 : ''
             }
-            <a class="btn-sm" href="${navUrl}" target="_blank" rel="noopener">${ic('compass')} Навигатор</a>
+            <a class="btn-sm" href="${navUrl}" target="_blank" rel="noopener">🧭 Навигатор</a>
             ${
               stop.orders.find((o) => o.phone)
                 ? `<a class="btn-sm btn-sms" href="${buildSmsHref(
                     stop.orders.find((o) => o.phone).phone,
                     stop,
                     stop.orders.find((o) => o.phone)
-                  )}" title="Отправить СМС с ориентировочным временем">${ic('chat')} СМС</a>`
+                  )}" title="Отправить СМС с ориентировочным временем">💬 СМС</a>`
                 : ''
             }
             ${
               stop.lat != null
-                ? `<button class="btn-sm" data-focus-stop="${stop.id}" type="button">${ic('pin')} На карте</button>`
+                ? `<button class="btn-sm" data-focus-stop="${stop.id}" type="button">📍 На карте</button>`
                 : ''
             }
             <button class="btn-sm" data-pick-stop="${stop.id}" type="button">${
-              state.pickingStopId === stop.id ? ' ' + ic('x') + ' Отменить' : ' ' + ic('edit') + ' Указать место'
+              state.pickingStopId === stop.id ? '✕ Отменить' : '✏️ Указать место'
             }</button>
           </div>
         </article>
@@ -1871,13 +1826,13 @@ function renderAnalytics() {
 
   const outliersHtml =
     outliers.length === 0
-      ? '<p style="font-size:13px;color:#16a34a;">' + ic('check') + ' Все заказы компактно расположены в одном районе (в пределах порога).</p>'
+      ? '<p style="font-size:13px;color:#16a34a;">✓ Все заказы компактно расположены в одном районе (в пределах порога).</p>'
       : outliers
           .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0))
           .map(
             (s) => `
           <div style="padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">
-            <div style="font-weight:700;color:#dc2626;">${ic('warn')} ${escapeHtml(s.rawAddress)}</div>
+            <div style="font-weight:700;color:#dc2626;">⚠️ ${escapeHtml(s.rawAddress)}</div>
             <div style="font-size:12px;color:#64748b;margin-top:2px;">
               От центра района: <strong>${s.distFromCenterKm?.toFixed(1)} км</strong> · До ближайшего заказа: <strong>${s.nearestNeighborKm?.toFixed(
               1
@@ -1894,8 +1849,8 @@ function renderAnalytics() {
       : `
       <div class="panel-card">
         <h3>
-          <span>${ic('question')} Не найдены на карте (${failed.length})</span>
-          <button id="btnRetryFailed" class="btn-sm" type="button">${ic('refresh')} Повторить поиск</button>
+          <span>❓ Не найдены на карте (${failed.length})</span>
+          <button id="btnRetryFailed" class="btn-sm" type="button">🔄 Повторить поиск</button>
         </h3>
         <p style="font-size:12px;color:#64748b;margin-bottom:8px;">
           Эти адреса OpenStreetMap не смог определить автоматически (можно повторить или указать вручную):
@@ -1905,7 +1860,7 @@ function renderAnalytics() {
             (s) =>
               `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #f1f5f9;">
                 <span>• ${escapeHtml(s.rawAddress)}</span>
-                <button class="btn-sm" data-pick-stop="${s.id}" type="button">${ic('pin')} Указать</button>
+                <button class="btn-sm" data-pick-stop="${s.id}" type="button">📍 Указать</button>
               </div>`
           )
           .join('')}
@@ -1918,12 +1873,12 @@ function renderAnalytics() {
 
   els.analyticsContent.innerHTML = `
     <div class="panel-card">
-      <h3><span>${ic('compass')} Рекомендации по маршруту и логистике</span></h3>
+      <h3>🧭 Рекомендации по маршруту и логистике</h3>
       <ul class="logistics-tips-list">${tipsHtml}</ul>
     </div>
 
     <div class="panel-card">
-      <h3><span>${ic('chart')} Фронт работы на день</span></h3>
+      <h3>📊 Фронт работы на день</h3>
       <div class="grid-cards">
         <div class="kpi-box">
           <div class="kpi-label">Всего адресов / заказов</div>
@@ -1953,10 +1908,10 @@ function renderAnalytics() {
 
     <div class="panel-card">
       <h3>
-        <span>${ic('warn')} Случайные заказы (вне основного района)</span>
+        <span>⚠️ Случайные заказы (вне основного района)</span>
         ${
           outliers.length > 0
-            ? `<button id="btnCopyOutliers" class="btn-sm btn-sm-dark" type="button">${ic('clipboard')} Скопировать логисту</button>`
+            ? `<button id="btnCopyOutliers" class="btn-sm btn-sm-dark" type="button">📋 Скопировать логисту</button>`
             : ''
         }
       </h3>
@@ -1974,7 +1929,7 @@ function renderAnalytics() {
     ${failedHtml}
 
     <div class="support-footer" style="margin-top:4px;border-top:none;padding-top:4px;">
-      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">${ic('heart')} Поддержать проект</a>
+      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">☕ Поддержать проект</a>
     </div>
   `;
 
@@ -1997,9 +1952,9 @@ function renderAnalytics() {
       const text = [header, ...lines].join('\n');
       try {
         await navigator.clipboard.writeText(text);
-        btnCopyOutliers.innerHTML = ic('check') + ' Скопировано!';
+        btnCopyOutliers.textContent = '✓ Скопировано!';
         setTimeout(() => {
-          btnCopyOutliers.innerHTML = ic('clipboard') + ' Скопировать логисту';
+          btnCopyOutliers.textContent = '📋 Скопировать логисту';
         }, 2000);
       } catch {
         alert(text);
@@ -2059,8 +2014,8 @@ function renderSettings() {
   if (!els.settingsContent) return;
   const isDelivery = state.workMode === 'delivery';
   const modePill = isDelivery
-    ? `<span class="mode-pill is-delivery">${ic('truck')} Доставка</span>`
-    : `<span class="mode-pill is-planning">${ic('clipboard')} Планирование</span>`;
+    ? `<span class="mode-pill is-delivery">🚚 Доставка</span>`
+    : `<span class="mode-pill is-planning">📋 Планирование</span>`;
 
   els.settingsContent.innerHTML = `
     <div class="panel-card">
@@ -2081,7 +2036,7 @@ function renderSettings() {
     </div>
 
     <div class="panel-card">
-      <h3><span>${ic('warehouse')} Основной склад, выезд и примерка</span></h3>
+      <h3>🏭 Основной склад, выезд и примерка</h3>
       <div class="warehouse-form">
         <input
           id="warehouseInput"
@@ -2118,7 +2073,7 @@ function renderSettings() {
       <div id="warehouseStatus" class="warehouse-status">
         ${
           state.warehouse
-            ? `${ic('check')} Склад сохранён: <strong>${escapeHtml(state.warehouse.address)}</strong> (${state.warehouse.lat.toFixed(
+            ? `✓ Склад сохранён: <strong>${escapeHtml(state.warehouse.address)}</strong> (${state.warehouse.lat.toFixed(
                 4
               )}, ${state.warehouse.lng.toFixed(4)})${
                 state.warehouseAutoSet
@@ -2131,22 +2086,14 @@ function renderSettings() {
     </div>
 
     <div class="panel-card">
-      <h3><span>${ic('video')} Канал команды (Яндекс Телемост)</span></h3>
+      <h3>📹 Канал команды (Яндекс Телемост)</h3>
       <a href="${TELEMOST_URL}" target="_blank" rel="noopener" class="btn-telemost">
-        ${ic('video')} Перейти в Яндекс Телемост
+        📹 Перейти в Яндекс Телемост
       </a>
     </div>
 
-    <div class="panel-card team-card">
-      <h3><span>${ic('users')} Команда</span></h3>
-      <p class="team-credits">
-        Миша Айрумов · Рома Россомагин<br>
-        <span class="team-mental">ментальная поддержка — Лёша Усов 🙂</span>
-      </p>
-    </div>
-
     <div class="support-footer" style="margin-top:4px;border-top:none;padding-top:4px;">
-      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">${ic('heart')} Поддержать проект</a>
+      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">☕ Поддержать проект</a>
     </div>
   `;
 
@@ -2290,7 +2237,6 @@ function goToHomeScreen() {
   els.routeMeta.textContent = 'Загрузите PDF маршрутного листа';
   updateResumeButton();
   els.emptyState?.classList.remove('hidden');
-  document.querySelectorAll('.map-glass-top, .map-glass-bottom').forEach((el) => el.classList.add('hidden'));
 }
 
 if (els.brandHomeBtn) {
@@ -2406,12 +2352,15 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.012',
+  version: 'v 1.007',
   changes: [
-    '<strong>🌍 Уфа, Челябинск, Екатеринбург, Казань, Самара и Нижний Новгород — теперь офлайн</strong> — полные локальные базы адресов (~320 000 домов суммарно); город определяется автоматически по адресам маршрутника, файл города подгружается только при первом обращении.',
-    '<strong>🔒 База частых переносов обезличена</strong> — на GitHub (в коде) номера теперь хранятся в виде SHA-256 хешей: сами номера не публикуются, а приложение по-прежнему находит этих клиентов по телефону.',
-    '<strong>🏭 Склад выезда подставляется автоматически</strong> — при загрузке маршрутника определяется город и склад сохраняется в настройках (вкладка 4): Пермь (Чкалова, 7к), Уфа (Коралловая, 27), Челябинск (Карла Маркса, 131), Казань (Горьковское шоссе, 53гк5), Екатеринбург (Совхозная, 16), Самара (Авроры, 110к1), Нижний Новгород (Народная, 41дк1). Если выезжаете с другой точки — поменяйте адрес и сохраните.',
-    '<strong>✨ Дизайн причёсан</strong> — иконки интерфейса заменены на единый набор чётких линейных SVG, по краям карты — мягкий эффект стекла.'
+    '<strong>🌍 Уфа, Челябинск, Екатеринбург — теперь офлайн</strong> — полные локальные базы адресов (~60 000 домов в каждом); город определяется автоматически по адресам маршрутника, файл города подгружается только при первом обращении.',
+    'Мелкий фикс: ручной поиск адреса понимает город в строке — «Уфа, ул. Ленина, 5» найдёт точку в Уфе, а не в радиусе Перми.',
+    '<strong>🔒 База частых переносов обезличена</strong> — на GitHub (в коде) номера теперь хранятся в виде SHA-256 хешей: сами номера не публикуются, а приложение по-прежнему находит этих клиентов по телефону. База пополнена, старые данные на устройстве мигрируют автоматически.',
+    'Мелкий фикс: адреса из маршрутника больше не портятся цифрами из колонки «комментарии» — подъезд/этаж (например «1» у Татьяны Барамзиной, 38) проваливались в адрес («Дом 1 38»), и маркер вставал не туда.',
+    'Мелкий фикс: добавлена офлайн-база адресов Казани (~71 500 домов).',
+    'Мелкий фикс: адрес склада выезда подставляется автоматически — при загрузке маршрутника определяется город и склад сохраняется в настройках (вкладка 4).',
+    'ℹ️ Новые города (Уфа, Челябинск, Екатеринбург, Казань) пока работают в тестовом режиме: если маркер встанет не туда — используйте 📍 Переместить или 🔍 Поиск.'
   ]
 };
 
@@ -2502,7 +2451,7 @@ async function runMapAddressSearch() {
     clearMapSearchMarker();
     const icon = L.divIcon({
       className: '',
-      html: `<div class="custom-pin" style="width:30px;height:30px;background:#ef4444;border-color:#ffffff;">${ic('search')}</div>`,
+      html: `<div class="custom-pin" style="width:30px;height:30px;background:#ef4444;border-color:#ffffff;">🔍</div>`,
       iconSize: [30, 30],
       iconAnchor: [15, 15]
     });
@@ -2514,12 +2463,12 @@ async function runMapAddressSearch() {
         ? state.stops.find((s) => s.id === state.pickingStopId)
         : null;
       wrap.innerHTML = `
-        <div class="popup-address">${ic('search')} ${escapeHtml(query)}</div>
+        <div class="popup-address">🔍 ${escapeHtml(query)}</div>
         <div style="font-size:12px;color:#475569;margin:4px 0 8px;">
           ${pickingStop ? `Перенести сюда: <strong>${escapeHtml(pickingStop.normAddress)}</strong>` : 'Найденная точка на карте. Нажмите «Переместить» у нужной доставки, чтобы поставить её сюда.'}
         </div>
         <div class="popup-actions">
-          ${pickingStop ? '<button type="button" data-apply-search-move style="background:#16a34a;color:#fff;border-color:#16a34a;">' + ic('check') + ' Поставить сюда</button>' : ''}
+          ${pickingStop ? '<button type="button" data-apply-search-move style="background:#16a34a;color:#fff;border-color:#16a34a;">✓ Поставить сюда</button>' : ''}
           <button type="button" data-clear-search-pin>Убрать метку</button>
         </div>
       `;

@@ -108,10 +108,7 @@ const EXTRA_CITY_FILES = {
   'уфа': './data/ufa_addresses.json',
   'челябинск': './data/chelyabinsk_addresses.json',
   'екатеринбург': './data/ekaterinburg_addresses.json',
-  'казань': './data/kazan_addresses.json',
-  'самара': './data/samara_addresses.json',
-  'нижний новгород': './data/nnovgorod_addresses.json',
-  'н. новгород': './data/nnovgorod_addresses.json'
+  'казань': './data/kazan_addresses.json'
 };
 const extraCityPromises = {};
 
