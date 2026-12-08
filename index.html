@@ -29,16 +29,16 @@
     <header class="topbar">
       <div id="brandHomeBtn" class="brand">
         <div class="brand-text">
-          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.015</span></h1>
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.030</span></h1>
           <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
 
       <div id="topbarActions" class="topbar-actions hidden">
-        <button id="btnGuideTop" class="icon-btn" type="button" title="Как пользоваться приложением">
-          <svg class="ic ic-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.6 8.2a3.1 3.1 0 113.5 3.2c-.7.3-1.2.8-1.2 1.8M12 16.9v.4"/></svg>
+        <button id="btnGuideTop" class="icon-btn guide-btn" type="button" title="Как пользоваться приложением">
+          <svg class="ic ic-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7.2" r="1.5" fill="currentColor" stroke="none"/><path d="M12 11.4v6.8"/></svg>
         </button>
-        <button id="btnLearnerStatus" class="icon-btn learner-btn" type="button" title="Локальное обучение темпу"></button>
+<button id="btnLearnerStatus" class="icon-btn learner-btn" type="button" title="Локальное обучение темпу"></button>
         <label class="btn-pdf file-btn" for="pdfInput">
           <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9.5 12h5M9.5 16h5"/></svg> PDF
           <input id="pdfInput" type="file" accept=".pdf,application/pdf" hidden />
@@ -75,16 +75,16 @@
           </span>
         </div>
         <div id="curtainPanel" class="curtain-panel">
-          <div id="trafficLightBar" class="traffic-light-bar hidden"></div>
-          <div id="liveStatusBar" class="live-status-bar hidden"></div>
+          <div class="curtain-inner">
+            <div id="trafficLightBar" class="traffic-light-bar hidden"></div>
+            <div id="liveStatusBar" class="live-status-bar hidden"></div>
+          </div>
         </div>
         <div id="filterRow" class="filter-row"></div>
     </section>
 
     <!-- Main Content Area -->
     <main class="main-content">
-      <div class="map-glass-top hidden" aria-hidden="true"></div>
-      <div class="map-glass-bottom hidden" aria-hidden="true"></div>
 
       <!-- Empty State -->
       <div id="emptyState" class="empty-state">
@@ -112,6 +112,12 @@
               <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v14.5H6.5A2.5 2.5 0 004 20zM4 18.5V20M8 7.5h8"/></svg> Как пользоваться
             </button>
           </div>
+          <button id="btnWhatsNewEmpty" class="whats-new-pill" type="button" title="Что нового в этой версии">
+            <svg class="ic ic-sparkle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.4l1.7 5.9 5.9 1.7-5.9 1.7-1.7 5.9-1.7-5.9-5.9-1.7 5.9-1.7z"/><path d="M19.2 3.6l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5z"/></svg>
+            Что нового
+            <span id="whatsNewBadgePill" class="whats-new-pill-badge"></span>
+          </button>
+
           <div class="empty-hints">
             <span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg> Работает локально на телефоне и ПК</span>
             <span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg> Группировка по адресам и интервалам</span>
@@ -347,6 +353,22 @@
           </div>
         </div>
 
+        <div class="guide-step">
+          <div class="guide-step-num">6</div>
+          <div class="guide-step-content">
+            <h3>ПВЗ (GDP) и «чужие» районы</h3>
+            <p>На карте есть справочный слой ПВЗ — светлые маркеры с логотипом Lamoda (включается во вкладке <strong>«Настройки»</strong>). Если заказ случайно оформлен на адрес ПВЗ (а не самовывозом), во вкладке <strong>«Районы»</strong> появится блок <strong>«📦 Заказы на адрес ПВЗ»</strong> — проверьте точки или скопируйте готовый шаблон логисту. Рядом — строки выбросов вне района с расстоянием от центра; там же кнопки копирования шаблонов для логиста.</p>
+          </div>
+        </div>
+
+        <div class="guide-step">
+          <div class="guide-step-num">7</div>
+          <div class="guide-step-content">
+            <h3>Приложение учится под вас</h3>
+            <p>Кнопка-процент в шапке — <strong>routeLearner</strong>: приложение запоминает, как вы идёте по маршруту и переставляете точки, и подстраивает прогноз времени и рекомендованный порядок под ваш личный темп. Обучение идёт локально на телефоне и сбрасывается в <strong>«Настройках»</strong>.</p>
+          </div>
+        </div>
+
         <div class="guide-disclaimer">
           <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v4.8M12 16v.4"/></svg> Данный сервис носит исключительно рекомендательный характер.
         </div>
@@ -364,7 +386,7 @@
     <div class="guide-card whats-new-card">
       <div class="guide-header whats-new-header">
         <div>
-          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.015</span>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.030</span>
           <h2 id="whatsNewTitle">Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
         </div>
         <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>

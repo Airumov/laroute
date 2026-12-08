@@ -2,7 +2,7 @@
 // 1) Instant local offline database for Perm & Kondratovo (44,995 houses)
 // 2) Online fallback (ArcGIS -> Nominatim) for rare/new buildings
 
-const CACHE_KEY = 'routemap_geo_cache_v12';
+const CACHE_KEY = 'routemap_geo_cache_v14';
 const MANUAL_CACHE_KEY = 'routemap_manual_geo_v1';
 const CITY_CACHE_KEY = 'routemap_city_bounds_v3';
 
@@ -47,7 +47,7 @@ function normalizeStreetKey(s) {
   return (s || '')
     .toLowerCase()
     .replace(/ё/g, 'е')
-    .replace(/(^|[\s,])(улица|ул\.?|переулок|пер\.?|проспект|пр-кт\.?|пр\.?|бульвар|б-р\.?|шоссе|ш\.?|проезд)(?=[\s,]|$)/gi, ' ')
+    .replace(/(^|[\s,])(улица|ул\.?|переулок|пер\.?|проспект|пр-кт\.?|пр\.?|бульвар|б-р\.?|шоссе|ш\.?|проезд|пр-д\.?)(?=[\s,]|$)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -115,11 +115,12 @@ const EXTRA_CITY_FILES = {
 };
 const extraCityPromises = {};
 
-function cleanCityName(cityRaw) {
+export function cleanCityName(cityRaw) {
   return (cityRaw || '')
     .toLowerCase()
     .replace(/ё/g, 'е')
     .replace(/^(городской округ|город|гор|г)\s+/, '')
+    .replace(/\s+(городской округ|город|гор|г)\.?$/, '')
     .trim();
 }
 
@@ -188,11 +189,17 @@ export async function lookupLocalDb(rawAddress, mainCity) {
   const streetKey = normalizeStreetKey(streetPart);
   if (!streetKey) return null;
 
+  const cityKey0 = cleanCityName(cityRaw);
   const candidateKeys = [];
-  if (cityRaw && cityRaw !== 'пермь') {
-    candidateKeys.push(`${cityRaw}|${streetKey}`);
+  const isPermContext = !cityKey0 || cityKey0 === 'пермь';
+  if (!isPermContext) {
+    candidateKeys.push(`${cityKey0}|${streetKey}`);
   }
-  candidateKeys.push(streetKey);
+  // Голые ключи — это только Пермь и Кондратово: «ул. Заводская» есть и в Уфе,
+  // поэтому адрес другого города не должен проваливаться в пермскую базу
+  if (isPermContext) {
+    candidateKeys.push(streetKey);
+  }
 
   let fallbackStreet = null;
 
@@ -213,7 +220,10 @@ export async function lookupLocalDb(rawAddress, mainCity) {
     if (tokens.length > 0) {
       for (const [k, houses] of db.entries()) {
         if (k.includes('|')) {
-          if (!cityRaw || cityRaw === 'пермь' || !k.startsWith(`${cityRaw}|`)) continue;
+          if (!cityKey0 || !k.startsWith(`${cityKey0}|`)) continue;
+        } else if (!isPermContext) {
+          // голые ключи (пермская база) — только для пермского контекста
+          continue;
         }
         const bareStreet = k.includes('|') ? k.split('|')[1] : k;
         const bareWords = bareStreet.split(/\s+/);
@@ -261,6 +271,7 @@ export function normalizeAddressForGrouping(rawAddress) {
     .replace(/(^|[\s,])пер\.\s*/gi, '$1переулок ')
     .replace(/(^|[\s,])пр-кт\.?\s*/gi, '$1проспект ')
     .replace(/(^|[\s,])б-р\.?\s*/gi, '$1бульвар ')
+    .replace(/(^|[\s,])пр-д\.?\s*/gi, '$1проезд ')
     .replace(/(^|[\s,])дом\s+/gi, '$1')
     // Унифицируем порядок «Название улица» → «улица Название» — иначе один и тот же дом
     // с разными написаниями получает разные ключи группировки и разные точки на карте
@@ -282,7 +293,7 @@ export function detectMainCity(stops) {
   const counts = new Map();
   for (const s of stops) {
     const norm = normalizeAddressForGrouping(s.rawAddress);
-    const firstPart = norm.split(',')[0]?.trim();
+    const firstPart = cleanCityName(norm.split(',')[0]?.trim());
     if (firstPart && firstPart.length >= 3 && !/\d/.test(firstPart)) {
       counts.set(firstPart, (counts.get(firstPart) || 0) + 1);
     }
@@ -329,7 +340,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
 
 function extractStreetTokens(street) {
   const stopWords = new Set([
-    'улица', 'ул', 'переулок', 'пер', 'проспект', 'пр', 'пр-кт', 'бульвар', 'б-р', 'шоссе', 'проезд', 'имени', 'им'
+    'улица', 'ул', 'переулок', 'пер', 'проспект', 'пр', 'пр-кт', 'пр-д', 'бульвар', 'б-р', 'шоссе', 'проезд', 'имени', 'им'
   ]);
   const tokens = (street || '')
     .toLowerCase()
@@ -338,6 +349,14 @@ function extractStreetTokens(street) {
     .filter((w) => w.length >= 3 && !stopWords.has(w) && !/^\d+(-?[яй])?$/.test(w));
 
   return tokens.sort((a, b) => b.length - a.length);
+}
+
+export function matchesCityToken(text, cityToken) {
+  if (!cityToken) return true;
+  const lower = (text || '').toLowerCase().replace(/ё/g, 'е');
+  const esc = cityToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|[^а-яёa-z])${esc}([^а-яёa-z]|$)`, 'i');
+  return re.test(lower);
 }
 
 function matchesStreetText(haystack, streetTokens) {
@@ -419,7 +438,7 @@ function addressMatchesHouse(foundAddr, targetHouse) {
 async function fetchArcGis(query, cityCenter, streetTokens, targetHouse = '', targetCity = '', signal = null) {
   let url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(
     query
-  )}&countryCode=RUS&f=json&maxLocations=8`;
+  )}&countryCode=RUS&f=json&maxLocations=12`;
   if (cityCenter) {
     url += `&location=${cityCenter.lng.toFixed(4)},${cityCenter.lat.toFixed(4)}`;
   }
@@ -427,7 +446,7 @@ async function fetchArcGis(query, cityCenter, streetTokens, targetHouse = '', ta
   const res = await fetchWithTimeout(url, { signal }, 10000);
   if (!res.ok) throw new Error(`ArcGIS HTTP ${res.status}`);
   const data = await res.json();
-  const cityToken = (targetCity || '').toLowerCase().replace(/^деревня\s+|^село\s+/i, '').trim();
+  const cityToken = cleanCityName(targetCity);
 
   const candidates = (data.candidates || []).filter((cand) => {
     if (!cand?.location) return false;
@@ -436,7 +455,8 @@ async function fetchArcGis(query, cityCenter, streetTokens, targetHouse = '', ta
     if (cityCenter && haversineKm(cityCenter.lat, cityCenter.lng, lat, lng) > 45) return false;
     const addr = cand.address || '';
     if (!matchesStreetText(addr, streetTokens)) return false;
-    if (cityToken && !addr.toLowerCase().includes(cityToken)) return false;
+    // «Уфимский район» не должен проходить проверку города «Уфа» — только слово целиком
+    if (cityToken && !matchesCityToken(addr, cityToken)) return false;
     return true;
   });
 
@@ -452,7 +472,7 @@ async function fetchArcGis(query, cityCenter, streetTokens, targetHouse = '', ta
   return { lat: exactCand.location.y, lng: exactCand.location.x, isExact };
 }
 
-async function fetchNominatim(query, cityCenter, streetTokens, signal = null) {
+async function fetchNominatim(query, cityCenter, streetTokens, cityToken = '', signal = null) {
   let url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=ru&addressdetails=1&q=${encodeURIComponent(
     query
   )}`;
@@ -475,9 +495,15 @@ async function fetchNominatim(query, cityCenter, streetTokens, signal = null) {
     const lng = parseFloat(item.lon);
     if (cityCenter && haversineKm(cityCenter.lat, cityCenter.lng, lat, lng) > 45) continue;
     const road = `${item.address?.road || ''} ${item.display_name || ''}`;
-    if (matchesStreetText(road, streetTokens)) {
-      return { lat, lng, isExact: Boolean(item.address?.house_number) };
+    if (!matchesStreetText(road, streetTokens)) continue;
+    // Село в «Уфимском районе» не выдаётся за город: проверяем административные поля
+    if (cityToken) {
+      const admin = ['city', 'town', 'village', 'municipality', 'county', 'state_district']
+        .map((k) => item.address?.[k] || '')
+        .join(', ');
+      if (!matchesCityToken(admin, cityToken)) continue;
     }
+    return { lat, lng, isExact: Boolean(item.address?.house_number) };
   }
   return null;
 }
@@ -516,7 +542,8 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
 
   const mainCity = detectMainCity(stops);
   if (onProgress && mainCity) {
-    onProgress(0, total, `Определение центра города: ${mainCity}...`);
+    const prettyCity = mainCity.charAt(0).toUpperCase() + mainCity.slice(1);
+    onProgress(0, total, `Определение центра города: ${prettyCity}...`);
   }
   const cityCenter = await getCityCenter(mainCity, signal);
 
@@ -529,7 +556,7 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
 
     const clean = normalizeAddressForGrouping(stop.rawAddress);
     const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
-    const city = parts[0] || mainCity || '';
+    const city = cleanCityName(parts[0] || mainCity || '');
     const streetPart = parts[1] || '';
     const housePart = parts[2] || '';
     const streetTokens = extractStreetTokens(streetPart);
@@ -538,17 +565,26 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
     const streetQuery = streetPart ? `${city}, ${streetPart}` : clean;
     let coords = null;
     let localStreetFallback = null;
+    let usedLocalDirect = false;
 
-    // 0. Instant local offline database (Perm & Kondratovo)
+    // 0. Офлайн-база: для Перми — приоритет (основная база); для остальных городов — только
+    // фолбэк: в городских файлах есть смещённые дома (Энтузиастов 7, Аксакова 2, Ленина 75)
+    const mainCityNorm = cleanCityName(mainCity);
+    const permCityMode = !mainCityNorm || mainCityNorm === 'пермь';
     const localHit = await lookupLocalDb(stop.rawAddress, mainCity);
     if (localHit?.lat != null) {
-      coords = localHit;
+      if (permCityMode) {
+        coords = localHit;
+        usedLocalDirect = true;
+      } else {
+        localStreetFallback = localHit;
+      }
     } else if (localHit?.streetFallback) {
       localStreetFallback = localHit.streetFallback;
     }
 
     // 1. Online Primary: ArcGIS World Geocoder (only if not found in local DB)
-    const stopCity = parts[0] || mainCity;
+    const stopCity = cleanCityName(parts[0] || mainCity);
     if (!coords) {
       try {
         coords = await fetchArcGis(houseQuery, cityCenter, streetTokens, housePart, stopCity, signal);
@@ -564,10 +600,10 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
     // 2. Fallback: Nominatim or local street center
     if (!coords && !signal?.aborted) {
       try {
-        coords = await fetchNominatim(houseQuery, cityCenter, streetTokens, signal);
+        coords = await fetchNominatim(houseQuery, cityCenter, streetTokens, stopCity, signal);
         if (!coords && streetQuery !== houseQuery) {
           await sleep(1200);
-          coords = await fetchNominatim(streetQuery, cityCenter, streetTokens, signal);
+          coords = await fetchNominatim(streetQuery, cityCenter, streetTokens, stopCity, signal);
           if (coords) coords.isExact = false;
         }
       } catch {
@@ -576,10 +612,10 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
       if (!coords && localStreetFallback) {
         coords = localStreetFallback;
       }
-      if (!signal?.aborted && i < total - 1 && !localHit?.lat) await sleep(1200);
+      if (!signal?.aborted && i < total - 1 && !usedLocalDirect) await sleep(1200);
     } else if (!coords && localStreetFallback) {
       coords = localStreetFallback;
-    } else if (!signal?.aborted && i < total - 1 && !localHit?.lat) {
+    } else if (!signal?.aborted && i < total - 1 && !usedLocalDirect) {
       await sleep(150);
     }
 
@@ -611,17 +647,31 @@ export function setManualCoords(normAddress, lat, lng) {
 }
 
 export async function geocodeSingleAddress(rawAddress, hintCity = '') {
-  const localHit = await lookupLocalDb(rawAddress, hintCity);
-  if (localHit?.lat != null) return localHit;
-
   const clean = normalizeAddressForGrouping(rawAddress);
   if (!clean) return null;
 
   const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
-  const cityRaw0 = (parts[0] || '').toLowerCase().replace(/ё/g, 'е');
-  const city = cityRaw0 === 'пермь' || EXTRA_CITY_FILES[cityRaw0] ? parts[0] : hintCity || '';
-  const streetPart = parts[1] || '';
-  const housePart = parts[2] || '';
+  const firstCity = cleanCityName(parts[0] || '');
+  const knownCity = firstCity === 'пермь' || Boolean(EXTRA_CITY_FILES[firstCity]);
+
+  let localHit = null;
+  if (knownCity) {
+    localHit = await lookupLocalDb(rawAddress, firstCity);
+    // Пермь: офлайн-база — основная и надёжная
+    if (firstCity === 'пермь' && localHit?.lat != null) return localHit;
+  }
+
+  let city, streetPart, housePart;
+  if (knownCity) {
+    city = firstCity;
+    streetPart = parts[1] || '';
+    housePart = parts[2] || '';
+  } else {
+    // Запрос без города («Заводская, 15/3») привязывается к городу текущего маршрута
+    city = cleanCityName(hintCity || '');
+    streetPart = parts[0] || '';
+    housePart = parts[1] || '';
+  }
   const streetTokens = extractStreetTokens(streetPart);
   const cityCenter = city ? await getCityCenter(city) : null;
   const houseQuery = housePart ? `${city}, ${streetPart}, ${housePart}` : clean;
@@ -634,8 +684,13 @@ export async function geocodeSingleAddress(rawAddress, hintCity = '') {
   }
 
   try {
-    return await fetchNominatim(houseQuery, cityCenter, streetTokens);
+    const nom = await fetchNominatim(houseQuery, cityCenter, streetTokens, city);
+    if (nom) return nom;
   } catch {
-    return null;
+    // фолбэк ниже
   }
+
+  // Прочие города: локальная база — только после онлайн-геокодера
+  if (localHit?.lat != null) return localHit;
+  return null;
 }

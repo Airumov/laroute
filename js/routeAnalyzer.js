@@ -15,6 +15,75 @@ const INTERVAL_PALETTE = [
   '#b45309'  // rust brown
 ];
 
+// ---------- v1.020: детектор заказов, оформленных на адрес ПВЗ ----------
+// Сверка заказа со списком ПВЗ города: сначала по нормализованной паре
+// «улица + дом», затем страховочная проверка по координатам (радиус ~35 м).
+
+function pvzNormalizeStreetKey(s) {
+  return (s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(
+      /(^|[\s,])(улица|ул\.?|переулок|пер\.?|проспект|пр-кт\.?|просп\.?|пр\.?|бульвар|б-р\.?|шоссе|ш\.?|проезд)(?=[\s,]|$)/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function pvzNormalizeHouseKey(h) {
+  return (h || '')
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/корп\.?|корпус/g, 'к')
+    .replace(/стр\.?|строение/g, 'с');
+}
+
+// Квартира в исходном адресе клиента = жилец дома: даже при совпадении улицы
+// и дома с адресом ПВЗ это не ошибочный заказ на самовывоз (правило v1.021).
+// «офис/вход» без квартиры, наоборот, согласуется с ПВЗ — не исключаем.
+function pvzAddressHasApartment(rawAddress) {
+  return /(?:кв\s*\.?\s*\d|квартира(?![а-яa-zё]))/i.test(rawAddress || '');
+}
+
+export function matchPvzPoint(rawAddress, lat, lng, pvzPoints) {
+  if (!Array.isArray(pvzPoints) || pvzPoints.length === 0) return null;
+  // Правило квартиры: есть квартира в адресе — доставка в жильё дома, не ПВЗ.
+  if (pvzAddressHasApartment(rawAddress)) return null;
+  const clean = normalizeAddressForGrouping(rawAddress);
+  const segs = clean
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const hIdx = segs.findIndex((x) => /\d/.test(x));
+  if (hIdx !== -1) {
+    let house = segs[hIdx];
+    let street = '';
+    // «улица ленина 86» — дом прилип к улицному сегменту без запятой
+    const glued = house.match(/^(.*?\S)\s+(\d+[а-яa-z0-9/-]*)$/i);
+    if (glued && /[а-яa-z]/i.test(glued[1])) {
+      street = glued[1];
+      house = glued[2];
+    } else if (hIdx > 0) {
+      street = segs[hIdx - 1];
+    }
+    const streetNorm = pvzNormalizeStreetKey(street);
+    const houseNorm = pvzNormalizeHouseKey(house);
+    if (streetNorm && houseNorm) {
+      for (const p of pvzPoints) {
+        if (p.streetNorm === streetNorm && p.houseNorm === houseNorm) return p;
+      }
+    }
+  }
+  // Страховка: если координаты заказа уже известны — близость к ПВЗ
+  if (lat != null && lng != null) {
+    for (const p of pvzPoints) {
+      if (haversineKm(lat, lng, p.lat, p.lon) <= 0.035) return p;
+    }
+  }
+  return null;
+}
+
 export function haversineKm(lat1, lon1, lat2, lon2) {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -183,7 +252,8 @@ export function analyzeOutliersAndRoute(
   serviceMinPerOrder = 10,
   shiftStartMin = 9 * 60,
   liveState = null,
-  citySpeedKmh = 25
+  citySpeedKmh = 25,
+  cancelledOrderIds = null
 ) {
   const geocoded = stops.filter((s) => s.lat != null && s.lng != null);
   if (geocoded.length === 0) {
@@ -431,7 +501,9 @@ export function analyzeOutliersAndRoute(
     centerLng,
     lateStopsCount,
     estimatedFinishMinutes,
-    serviceMinPerOrder
+    serviceMinPerOrder,
+    stops,
+    cancelledOrderIds
   );
 
   return {
@@ -460,9 +532,14 @@ function buildLogisticsTips(
   centerLng,
   lateStopsCount,
   estimatedFinishMinutes,
-  serviceMinPerOrder
+  serviceMinPerOrder,
+  stops = null,
+  cancelledOrderIds = null
 ) {
   const tips = [];
+  // Весь лист (без отменённых заказов) — для статистик вне геометрии маршрута
+  const activeOrdersOf = (s) =>
+    cancelledOrderIds ? s.orders.filter((o) => !cancelledOrderIds.has(o.orderId)) : s.orders;
   const geoOrdered = ordered.filter((s) => s.lat != null && s.lng != null);
   if (geoOrdered.length === 0) return tips;
 
@@ -480,6 +557,15 @@ function buildLogisticsTips(
     );
   }
 
+  const pvzStops = (stops || []).filter((s) => s.pvzPoint && activeOrdersOf(s).length > 0);
+  if (pvzStops.length > 0) {
+    const pvzOrderCount = pvzStops.reduce((n, s) => n + activeOrdersOf(s).length, 0);
+    const nums = pvzStops.map((s) => `№${s.minOrderNum ?? s.recommendedIndex ?? '?'}`).join(', ');
+    tips.push(
+      `⚠️ Заказы на адрес ПВЗ (GDP): ${pvzOrderCount} зак. в ${pvzStops.length} точ. → ${nums}. Возможно, клиент ошибся со способом доставки — проверьте их или скопируйте логисту во вкладке «Районы».`
+    );
+  }
+
   const first = geoOrdered[0];
   if (warehouse?.lat != null) {
     const whToCenter = haversineKm(warehouse.lat, warehouse.lng, centerLat, centerLng);
@@ -492,10 +578,47 @@ function buildLogisticsTips(
     );
   }
 
-  const morningCount = geoOrdered.filter((s) => parseIntervalMinutes(s.primaryInterval).end <= 15 * 60).length;
-  if (morningCount > 0) {
+  // Утренняя точка — если ЛЮБОЙ её интервал заканчивается до 15:00 (а не только основное окно)
+  const stopIntervalsOf = (s) =>
+    s.intervals && s.intervals.length ? s.intervals : [s.primaryInterval];
+  const morningStops = geoOrdered.filter((s) =>
+    stopIntervalsOf(s).some((iv) => parseIntervalMinutes(iv).end <= 15 * 60)
+  );
+  if (morningStops.length > 0) {
+    // Граница блока — только по фактическим заказам листа:
+    // один конец (840/900) → «до ХХ:ХХ», концы 14:00 и 15:00 → перечисление уникальных окон
+    const morningIvs = [];
+    for (const s of morningStops) {
+      for (const iv of stopIntervalsOf(s)) {
+        if (parseIntervalMinutes(iv).end <= 15 * 60) morningIvs.push(iv);
+      }
+    }
+    const maxEnd = Math.max(...morningIvs.map((iv) => parseIntervalMinutes(iv).end));
+    const windows = [
+      ...new Map(
+        morningIvs
+          .map((iv) => {
+            const m = /(?:(\d{1,2}):(\d{2}))\s*-\s*(?:(\d{1,2}):(\d{2}))/.exec(iv);
+            if (!m) return null;
+            const st = `${m[1].padStart(2, '0')}:${m[2]}`;
+            const en = `${m[3].padStart(2, '0')}:${m[4]}`;
+            return st === en ? null : { st, en };
+          })
+          .filter(Boolean)
+          .map((w) => [`${w.st}|${w.en}`, w])
+      ).values()
+    ]
+      .sort((a, b) => a.st.localeCompare(b.st) || a.en.localeCompare(b.en))
+      .map((w) => `${w.st}–${w.en}`);
+    const ends = new Set(windows.map((w) => w.split('–')[1]));
+    const label =
+      ends.size <= 1
+        ? `до ${formatMinutesAsTime(maxEnd)}`
+        : windows.length <= 2
+        ? windows.join(' / ')
+        : `до ${formatMinutesAsTime(maxEnd)}`;
     tips.push(
-      `Утренний блок (до 15:00): ${morningCount} точек — выстроены в начале маршрута по ближайшему пути.`
+      `Утренний блок (${label}): ${morningStops.length} точ. — выстроены в начале маршрута по ближайшему пути.`
     );
   }
 
@@ -509,8 +632,23 @@ function buildLogisticsTips(
   const outliers = geoOrdered.filter((s) => s.isOutlier);
   if (outliers.length > 0) {
     const names = outliers.slice(0, 2).map((o) => o.normAddress).join('; ');
+    const maxDevKm = Math.max(...outliers.map((o) => o.distFromCenterKm || 0));
     tips.push(
-      `Внимание на выбросы (${outliers.length} точ.): ${names}${outliers.length > 2 ? ' и др.' : ''} — проверьте, не ошибочно ли они попали в этот маршрут.`
+      `⚠️ Выбросы вне района: ${outliers.length} точ. (${names}${outliers.length > 2 ? ' и др.' : ''}) → отклонение до ${maxDevKm.toFixed(1)} км от центра. Согласуйте перенос/корректировку с логистом.`
+    );
+  }
+
+  // Многозаказные дома: 3+ активных заказа на один адрес (дом — без учёта квартиры)
+  const byHouse = new Map();
+  for (const s of stops || []) {
+    const house = (s.normAddress || '').replace(/,\s*кв\.\s*[^,]+$/i, '');
+    if (!house) continue;
+    byHouse.set(house, (byHouse.get(house) || 0) + activeOrdersOf(s).length);
+  }
+  const multiHomes = [...byHouse.values()].filter((n) => n >= 3).length;
+  if (multiHomes > 0) {
+    tips.push(
+      `Многозаказные дома: ${multiHomes} адресов (по 3+ заказа) → заложите дополнительное время на ожидание и обход подъездов.`
     );
   }
 

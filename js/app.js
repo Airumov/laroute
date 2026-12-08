@@ -5,7 +5,8 @@ import {
   groupOrdersIntoStops,
   analyzeOutliersAndRoute,
   parseIntervalMinutes,
-  formatMinutesAsTime
+  formatMinutesAsTime,
+  matchPvzPoint
 } from './routeAnalyzer.js';
 import { fetchRoadRoute } from './osrmRouter.js';
 import { DEMO_ROUTE_DATA } from './demoData.js';
@@ -65,6 +66,7 @@ const DONE_STORAGE_KEY = 'routemap_done_orders_v1';
 const REMOVED_STORAGE_KEY = 'routemap_removed_orders_v1';
 const DAILY_SESSION_KEY = 'routemap_daily_session_v1';
 const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
+const PVZ_STORAGE_KEY = 'routemap_pvz_visible_v1';
 const TELEMOST_URL = 'https://telemost.360.yandex.ru/join#e764e875-871e-4332-8ed4-59fa686af5e1';
 const DEFAULT_WAREHOUSE = {
   address: 'Пермь, улица Чкалова, 7к',
@@ -158,6 +160,8 @@ const state = {
   isDemoRoute: false,
   doneOrders: loadDoneOrders(),
   removedOrders: loadRemovedOrders(),
+  showPvz: loadPvzVisible(), // тумблер слоя ПВЗ (по умолчанию включён)
+  pvzPoints: [], // справочный слой ПВЗ / GDP (Пермь)
   cancelledOrders: new Set(),
   geocodeAbort: null
 };
@@ -192,6 +196,8 @@ const els = {
   mapSearchInput: document.getElementById('mapSearchInput'),
   btnMapSearchGo: document.getElementById('btnMapSearchGo'),
   btnMapSearchClose: document.getElementById('btnMapSearchClose'),
+  btnWhatsNewEmpty: document.getElementById('btnWhatsNewEmpty'),
+  whatsNewBadgePill: document.getElementById('whatsNewBadgePill'),
   whatsNewModal: document.getElementById('whatsNewModal'),
   whatsNewBadge: document.getElementById('whatsNewBadge'),
   whatsNewList: document.getElementById('whatsNewList'),
@@ -226,6 +232,7 @@ let map = null;
 let markersLayer = null;
 let routeLayer = null;
 let outlierLinesLayer = null;
+let pvzLayer = null; // справочный слой ПВЗ — отдельно от клиентских маркеров
 let mapSearchMarker = null;
 
 function initMap() {
@@ -238,6 +245,7 @@ function initMap() {
   outlierLinesLayer = L.layerGroup().addTo(map);
   routeLayer = L.layerGroup().addTo(map);
   markersLayer = L.layerGroup().addTo(map);
+  pvzLayer = L.layerGroup().addTo(map);
 
   map.on('popupopen', () => {
     document.getElementById('viewMap')?.classList.add('has-open-popup');
@@ -419,6 +427,14 @@ function updateResumeButton() {
   const labelRoute = primary.meta?.route ? `${primary.meta.route} · ` : '';
   els.btnResumeRoute.textContent = `▶ Продолжить (${labelRoute}${doneList.length}/${total})`;
   els.btnResumeRoute.classList.remove('hidden');
+}
+
+function loadPvzVisible() {
+  try {
+    return localStorage.getItem(PVZ_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
 }
 
 function loadDoneOrders() {
@@ -746,6 +762,8 @@ function recalculateAnalysis() {
     }
     // Телефон из базы частых переносов — для пульсации маркера и плашки в карточке
     s.hasReschedulePhone = matchStopRescheduleClient(s, state.reschedulePhoneHashes);
+    // Детектор ПВЗ: заказ оформлен на адрес пункта выдачи вместо самовывоза?
+    s.pvzPoint = matchPvzPoint(s.rawAddress, s.lat, s.lng, state.pvzPoints);
   }
   const activeRouteStops = state.stops.filter((s) => !isStopCancelled(s));
   const doneStopIds = new Set(activeRouteStops.filter((s) => isStopDone(s)).map((s) => s.id));
@@ -766,7 +784,8 @@ function recalculateAnalysis() {
     state.serviceMinPerOrder,
     state.shiftStartMin,
     liveState,
-    (legKm) => getLearnedSpeedKmh(legKm)
+    (legKm) => getLearnedSpeedKmh(legKm),
+    state.cancelledOrders
   );
 }
 
@@ -899,7 +918,6 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   recalculateAnalysis();
 
   els.emptyState.classList.add('hidden');
-  document.querySelectorAll('.map-glass-top, .map-glass-bottom').forEach((el) => el.classList.remove('hidden'));
   els.topbarActions?.classList.remove('hidden');
   els.controlsBar.classList.remove('hidden');
   els.bottomNav.classList.remove('hidden');
@@ -1000,7 +1018,7 @@ function getFilteredStops() {
 // зума и отступов списков
 function syncOverlayPad() {
   const row = els.filterRow;
-  const h = row && !row.classList.contains('hidden') ? row.offsetHeight : 0;
+  const h = row && !row.classList.contains('hidden') && !row.classList.contains('filter-away') ? row.offsetHeight : 0;
   document.body.style.setProperty('--filter-h', h + 'px');
   const bar = els.controlsBar;
   if (bar && bar.classList.contains('tab-away')) {
@@ -1406,6 +1424,8 @@ function renderMap() {
   if (markerToReopen) {
     markerToReopen.openPopup();
   }
+
+  renderPvzLayer();
 }
 
 function buildPopupElement(stop) {
@@ -1446,6 +1466,11 @@ function buildPopupElement(stop) {
   }
   if (stop.hasMixedIntervals) {
     badges.push(`<span class="badge badge-warning">Разные интервалы</span>`);
+  }
+  if (stop.pvzPoint) {
+    badges.push(
+      `<span class="badge badge-warning">${ic('warn')} Адрес ПВЗ (проверить: клиент мог ошибиться с доставкой)</span>`
+    );
   }
   if (stop.geocodeStatus === 'approx') {
     badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
@@ -1686,7 +1711,17 @@ function renderList() {
     ? `<div class="loading-banner">${ic('box')} <strong>Порядок погрузки в кузов (от глубины к двери):</strong> первыми грузите дальние точки маршрута, а первые точки доставки оставляйте ближе к выходу.</div>`
     : '';
 
+  // Предупреждение: заказы, оформленные на адрес ПВЗ вместо самовывоза
+  const pvzStops = state.stops.filter((s) => s.pvzPoint && !isStopCancelled(s));
+  const pvzBannerHtml =
+    pvzStops.length > 0
+      ? `<div class="pvz-banner">${ic('warn')} <strong>Заказов на адрес ПВЗ: ${pvzStops.length}</strong> — клиент мог ошибиться с доставкой. ${pvzStops
+          .map((s) => `<button class="pvz-jump" data-jump-pvz="${s.id}" type="button">№${s.minOrderNum ?? s.recommendedIndex ?? '?'}</button>`)
+          .join('')}</div>`
+      : '';
+
   els.stopsList.innerHTML =
+    pvzBannerHtml +
     loadingBannerHtml +
     filtered
       .map((stop, idx) => {
@@ -1735,6 +1770,11 @@ function renderList() {
       if (stop.hasReschedulePhone) {
         badges.push(`<span class="badge badge-reschedule">${ic('repeat')} Часто переносит</span>`);
       }
+      if (stop.pvzPoint) {
+        badges.push(
+          `<span class="badge badge-warning">${ic('warn')} Адрес ПВЗ (проверить: клиент мог ошибиться с доставкой)</span>`
+        );
+      }
 
       const ordersHtml = stop.orders
         .map((o) => {
@@ -1776,7 +1816,7 @@ function renderList() {
         .join('');
 
       return `
-        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''}">
+        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''}" data-stop-id="${stop.id}">
           <div class="stop-header">
             <div class="stop-title-wrap">
               <span class="stop-num" style="background:${done ? '#16a34a' : cancelled ? '#94a3b8' : color};">${
@@ -1845,6 +1885,17 @@ function renderList() {
     btn.addEventListener('click', () => startPickOnMap(btn.dataset.pickStop));
   });
 
+  els.stopsList.querySelectorAll('[data-jump-pvz]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const card = els.stopsList.querySelector(`[data-stop-id="${btn.dataset.jumpPvz}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.add('pvz-flash');
+        setTimeout(() => card.classList.remove('pvz-flash'), 2400);
+      }
+    });
+  });
+
   els.stopsList.querySelectorAll('[data-mark-all-list]').forEach((btn) => {
     btn.addEventListener('click', () => markAllStopOrdersDone(btn.dataset.markAllList));
   });
@@ -1855,6 +1906,7 @@ function renderAnalytics() {
   const totalPrice = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
   const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
   const outliers = state.stops.filter((s) => s.isOutlier);
+  const pvzStops = state.stops.filter((s) => s.pvzPoint && !isStopCancelled(s));
   const failed = state.stops.filter((s) => s.geocodeStatus === 'failed');
 
   const intervalRows = Object.entries(state.intervalColors)
@@ -1881,12 +1933,33 @@ function renderAnalytics() {
           .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0))
           .map(
             (s) => `
-          <div style="padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">
+          <div class="warn-row warn-row-outlier">
             <div style="font-weight:700;color:#dc2626;">${ic('warn')} ${escapeHtml(s.rawAddress)}</div>
             <div style="font-size:12px;color:#64748b;margin-top:2px;">
               От центра района: <strong>${s.distFromCenterKm?.toFixed(1)} км</strong> · До ближайшего заказа: <strong>${s.nearestNeighborKm?.toFixed(
               1
             )} км</strong> · Заказов: ${s.orders.length} (${escapeHtml(s.intervals.join(', '))})
+            </div>
+          </div>
+        `
+          )
+          .join('');
+
+  const pvzHtml =
+    pvzStops.length === 0
+      ? '<p style="font-size:13px;color:#16a34a;">' + ic('check') + ' Заказов, оформленных на адрес ПВЗ, не найдено.</p>'
+      : pvzStops
+          .slice()
+          .sort((a, b) => (a.minOrderNum ?? 0) - (b.minOrderNum ?? 0))
+          .map(
+            (s) => `
+          <div class="warn-row warn-row-pvz">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div style="font-weight:700;color:#c2410c;">${ic('box')} №${s.minOrderNum ?? s.recommendedIndex ?? '?'} — ${escapeHtml(s.rawAddress)}</div>
+              <button class="btn-sm" data-copy-pvz-stop="${s.id}" type="button">${ic('copy')} Копировать</button>
+            </div>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              ПВЗ: <strong>${escapeHtml(s.pvzPoint.address)}</strong> · Заказов: ${s.orders.length} (${escapeHtml(s.intervals.join(', '))})
             </div>
           </div>
         `
@@ -1976,6 +2049,21 @@ function renderAnalytics() {
       ${outliersHtml}
     </div>
 
+    <div class="panel-card">
+      <h3>
+        <span>${ic('box')} Заказы на адрес ПВЗ <span class="badge badge-warning">Оформлены на адрес ПВЗ</span></span>
+        ${
+          pvzStops.length > 0 || outliers.length > 0
+            ? `<button id="btnCopyPvz" class="btn-sm btn-sm-dark" type="button">${ic('clipboard')} Скопировать логисту</button>`
+            : ''
+        }
+      </h3>
+      <p style="font-size:12px;color:#64748b;margin-bottom:8px;">
+        Заказы на адрес пункта выдачи (GDP) без квартиры — клиент мог ошибиться с доставкой. Если в адресе есть квартира, это жилец дома, а не ошибка.
+      </p>
+      ${pvzHtml}
+    </div>
+
     ${failedHtml}
 
     <div class="support-footer" style="margin-top:4px;border-top:none;padding-top:4px;">
@@ -1983,13 +2071,15 @@ function renderAnalytics() {
     </div>
   `;
 
-  const btnCopyOutliers = document.getElementById('btnCopyOutliers');
-  if (btnCopyOutliers) {
-    btnCopyOutliers.addEventListener('click', async () => {
-      const header = `⚠️ Заказы вне основного района (${
-        [state.meta?.route, state.meta?.date, state.meta?.courier].filter(Boolean).join(' · ') || 'Маршрут'
-      }):`;
-      const lines = outliers
+  const pvzMeta = () =>
+    [state.meta?.route, state.meta?.date, state.meta?.courier].filter(Boolean).join(' · ') || 'Маршрут';
+  const pvzOrdersOf = (s) => s.orders.filter((o) => !state.cancelledOrders.has(o.orderId));
+  const pvzLine = (s, o) => `• №${o.num} (${o.orderId}) — ${s.pvzPoint.address}`;
+  const buildOutliersBlock = () =>
+    [
+      `⚠️ Заказы вне основного района (${pvzMeta()}):`,
+      ...outliers
+        .slice()
         .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0))
         .flatMap((s) =>
           s.orders.map(
@@ -1998,8 +2088,18 @@ function renderAnalytics() {
                 1
               )} км от центра района`
           )
-        );
-      const text = [header, ...lines].join('\n');
+        )
+    ].join('\n');
+  const buildPvzBlock = () =>
+    [
+      `⚠️ Заказ оформлен курьером на адрес ПВЗ (возможно, клиент ошибся при выборе способа доставки) (${pvzMeta()}):`,
+      ...pvzStops.flatMap((s) => pvzOrdersOf(s).map((o) => pvzLine(s, o)))
+    ].join('\n');
+
+  const btnCopyOutliers = document.getElementById('btnCopyOutliers');
+  if (btnCopyOutliers) {
+    btnCopyOutliers.addEventListener('click', async () => {
+      const text = buildOutliersBlock();
       try {
         await navigator.clipboard.writeText(text);
         btnCopyOutliers.innerHTML = ic('check') + ' Скопировано!';
@@ -2011,6 +2111,49 @@ function renderAnalytics() {
       }
     });
   }
+
+  const btnCopyPvz = document.getElementById('btnCopyPvz');
+  if (btnCopyPvz) {
+    btnCopyPvz.addEventListener('click', async () => {
+      const blocks = [];
+      if (outliers.length > 0) blocks.push(buildOutliersBlock());
+      if (pvzStops.length > 0) blocks.push(buildPvzBlock());
+      const text = blocks.join('\n\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        btnCopyPvz.innerHTML = ic('check') + ' Скопировано!';
+        setTimeout(() => {
+          btnCopyPvz.innerHTML = ic('clipboard') + ' Скопировать логисту';
+        }, 2000);
+      } catch {
+        alert(text);
+      }
+    });
+  }
+
+  els.analyticsContent.querySelectorAll('[data-copy-pvz-stop]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const s = state.stops.find((x) => x.id === btn.dataset.copyPvzStop);
+      if (!s || !s.pvzPoint) return;
+      const orders = pvzOrdersOf(s);
+      const text =
+        orders.length === 1
+          ? `⚠️ Заказ оформлен курьером на адрес ПВЗ (возможно, клиент ошибся при выборе способа доставки): №${orders[0].num} (${orders[0].orderId}) — ${s.pvzPoint.address}`
+          : [
+              `⚠️ Заказы оформлены курьером на адрес ПВЗ (возможно, клиент ошибся при выборе способа доставки):`,
+              ...orders.map((o) => pvzLine(s, o))
+            ].join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.innerHTML = ic('check') + ' Скопировано!';
+        setTimeout(() => {
+          btn.innerHTML = ic('copy') + ' Копировать';
+        }, 2000);
+      } catch {
+        alert(text);
+      }
+    });
+  });
 
   els.analyticsContent.querySelectorAll('[data-pick-stop]').forEach((btn) => {
     btn.addEventListener('click', () => startPickOnMap(btn.dataset.pickStop));
@@ -2136,6 +2279,17 @@ function renderSettings() {
     </div>
 
     <div class="panel-card">
+      <h3><span>${ic('eye')} Слои карты</span></h3>
+      <label class="checkbox-row">
+        <input id="chkShowPvz" type="checkbox" ${state.showPvz ? 'checked' : ''} />
+        <span>Показывать ПВЗ / GDP на карте</span>
+      </label>
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        17 точек самовывоза Lamoda по Перми + авто-детектор заказов, оформленных на адрес ПВЗ.
+      </p>
+    </div>
+
+    <div class="panel-card">
       <h3><span>${ic('video')} Канал команды (Яндекс Телемост)</span></h3>
       <a href="${TELEMOST_URL}" target="_blank" rel="noopener" class="btn-telemost">
         ${ic('video')} Перейти в Яндекс Телемост
@@ -2209,6 +2363,19 @@ function renderSettings() {
     });
   }
 
+  const chkPvz = document.getElementById('chkShowPvz');
+  if (chkPvz) {
+    chkPvz.addEventListener('change', (e) => {
+      state.showPvz = e.target.checked;
+      try {
+        localStorage.setItem(PVZ_STORAGE_KEY, state.showPvz ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      renderPvzLayer();
+    });
+  }
+
   const shiftInput = document.getElementById('shiftStartInput');
   if (shiftInput) {
     shiftInput.addEventListener('change', (e) => {
@@ -2266,6 +2433,12 @@ function switchTab(tab) {
 
   setBarAway(tab !== 'map');
 
+  // капсулы интервалов — только на «Карта» и «Маршрут»; на «Районах» и «Настройках»
+  // плавно уезжают под шапку, --filter-h обнуляется и контент поднимается без скачка
+  const filtersVisible = tab === 'map' || tab === 'list';
+  els.filterRow?.classList.toggle('filter-away', !filtersVisible);
+  syncOverlayPad();
+
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
   });
@@ -2273,6 +2446,12 @@ function switchTab(tab) {
   if (tab === 'map' && map) {
     setTimeout(() => map.invalidateSize(), 50);
     setTimeout(() => map.invalidateSize(), 380);
+  }
+
+  // Рекомендации всегда считаются от актуального маршрута при открытии вкладки — без кэша
+  if (tab === 'analytics') {
+    recalculateAnalysis();
+    renderAnalytics();
   }
 }
 
@@ -2319,7 +2498,6 @@ function goToHomeScreen() {
   els.routeMeta.textContent = 'Загрузите PDF маршрутного листа';
   updateResumeButton();
   els.emptyState?.classList.remove('hidden');
-  document.querySelectorAll('.map-glass-top, .map-glass-bottom').forEach((el) => el.classList.add('hidden'));
 }
 
 if (els.brandHomeBtn) {
@@ -2435,31 +2613,37 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.015',
+  version: 'v 1.030',
   changes: [
-    '<strong>🌍 Уфа, Челябинск, Екатеринбург, Казань, Самара и Нижний Новгород — теперь офлайн</strong> — полные локальные базы адресов (~320 000 домов суммарно); город определяется автоматически по адресам маршрутника, файл города подгружается только при первом обращении.',
-    '<strong>🔒 База частых переносов обезличена</strong> — на GitHub (в коде) номера теперь хранятся в виде SHA-256 хешей: сами номера не публикуются, а приложение по-прежнему находит этих клиентов по телефону.',
-    '<strong>🏭 Склад выезда подставляется автоматически</strong> — при загрузке маршрутника определяется город и склад сохраняется в настройках (вкладка 4): Пермь (Чкалова, 7к), Уфа (Коралловая, 27), Челябинск (Карла Маркса, 131), Казань (Горьковское шоссе, 53гк5), Екатеринбург (Совхозная, 16), Самара (Авроры, 110к1), Нижний Новгород (Народная, 41дк1). Если выезжаете с другой точки — поменяйте адрес и сохраните.',
-    '<strong>✨ Дизайн причёсан</strong> — иконки интерфейса заменены на единый набор чётких линейных SVG, по краям карты — мягкий эффект стекла.'
+    '<strong>📍 ПВЗ/GDP на карте + детектор ошибочных заказов</strong> — 17 точек самовывоза Lamoda по Перми видны отдельным справочным слоем (тумблер в Настройках); заказы, оформленные на адрес ПВЗ, помечаются предупреждением ⚠️ прямо в списке маршрута.',
+    '<strong>📦 Заказы на адрес ПВЗ — во вкладке «Районы»</strong> — отдельный блок со списком ошибочных заказов (№ и адрес точки) рядом с «Случайными заказами»; адреса с квартирой больше не считаются ошибкой — клиент просто живёт в доме ПВЗ. Кнопка «Скопировать логисту» формирует отдельный шаблон для ПВЗ, а при обоих типах проблем — общее сообщение из двух блоков.',
+    '<strong>🌍 Геокодер городов: Уфа, Казань и другие</strong> — адреса больше не «уезжают» в другой город или в сёла рядом: точная привязка домов по онлайн-геокодеру, офлайн-базы городов — подстраховка без сети; сёла в районах отфильтрованы, распознаётся «пр-д»; поиск на карте ищет в городе текущего маршрута. Порядок для Перми не изменился.',
+    '<strong>✨ Плавное растворение списков по краям вместо размытия</strong> — контент мягко исчезает в фон (градиент-маска), карта у краёв стала чище: маркеры под капсулами больше не мылятся.',
+    '<strong>📱 iOS: учли безопасные зоны</strong> — в установленном PWA на iPhone шапка больше не наезжает на системный статус-бар, а нижняя панель аккуратно встаёт над индикатором «Домой».',
+    '<strong>✨ Капсулы интервалов прячутся на «Районах» и «Настройках»</strong> — плавно заезжают под шапку, контент вкладок поднимается без скачков.',
+    '<strong>✨ Эффект матового стекла на фильтрах и кнопках поверх карты</strong> — капсулы, «Маршрут» и зум стали полупрозрачными с мягкой тенью; сама карта не размывается.',
+    '<strong>✨ Плавное выезжание шторки сводки со светофорами</strong> — мягкая пружинистая анимация вместо резкого скачка: контент сдвигается с эффектом глубины, стрелка крутится плавнее.',
+    '<strong>✨ Кнопка «Что нового» переехала на главный экран</strong> — текстовая капсула с бейджем версии (после загрузки маршрута шапка стала чище); рекомендации «Районов» всегда пересчитываются от актуального маршрута при открытии вкладки, без какого-либо кэша.'
   ]
 };
 
-function initWhatsNewModal() {
-  if (!els.whatsNewModal || !els.whatsNewList) return false;
-  let seen = '';
-  try {
-    seen = localStorage.getItem(SEEN_VERSION_KEY) || '';
-  } catch {
-    // ignore storage errors
-  }
-  if (seen === APP_RELEASE.version) return false;
-
+function fillWhatsNew() {
   if (els.whatsNewBadge) {
     els.whatsNewBadge.textContent = `Обновление ${APP_RELEASE.version}`;
   }
   els.whatsNewList.innerHTML = APP_RELEASE.changes.map((item) => `<li>${item}</li>`).join('');
-  els.whatsNewModal.classList.remove('hidden');
+}
 
+function openWhatsNew() {
+  if (!els.whatsNewModal || !els.whatsNewList) return;
+  fillWhatsNew();
+  els.whatsNewModal.classList.remove('hidden');
+}
+
+function initWhatsNewModal() {
+  if (!els.whatsNewModal || !els.whatsNewList) return false;
+  if (els.whatsNewBadgePill) els.whatsNewBadgePill.textContent = APP_RELEASE.version;
+  // Закрытие вешаем всегда — окно можно открыть кнопкой в шапке и после «Понятно»
   const dismiss = () => {
     els.whatsNewModal.classList.add('hidden');
     try {
@@ -2468,12 +2652,22 @@ function initWhatsNewModal() {
       // ignore storage errors
     }
   };
-
-  if (els.btnCloseWhatsNew) els.btnCloseWhatsNew.addEventListener('click', dismiss);
-  if (els.btnWhatsNewOk) els.btnWhatsNewOk.addEventListener('click', dismiss);
-  els.whatsNewModal.addEventListener('click', (e) => {
-    if (e.target === els.whatsNewModal) dismiss();
-  });
+  if (!els.whatsNewModal.dataset.whatsNewBound) {
+    els.whatsNewModal.dataset.whatsNewBound = '1';
+    if (els.btnCloseWhatsNew) els.btnCloseWhatsNew.addEventListener('click', dismiss);
+    if (els.btnWhatsNewOk) els.btnWhatsNewOk.addEventListener('click', dismiss);
+    els.whatsNewModal.addEventListener('click', (e) => {
+      if (e.target === els.whatsNewModal) dismiss();
+    });
+  }
+  let seen = '';
+  try {
+    seen = localStorage.getItem(SEEN_VERSION_KEY) || '';
+  } catch {
+    // ignore storage errors
+  }
+  if (seen === APP_RELEASE.version) return false;
+  openWhatsNew();
   return true;
 }
 
@@ -2491,6 +2685,7 @@ const closeGuide = () => {
   if (els.guideModal) els.guideModal.classList.add('hidden');
 };
 if (els.btnGuideTop) els.btnGuideTop.addEventListener('click', openGuide);
+if (els.btnWhatsNewEmpty) els.btnWhatsNewEmpty.addEventListener('click', openWhatsNew);
 if (els.btnGuideEmpty) els.btnGuideEmpty.addEventListener('click', openGuide);
 if (els.btnCloseGuide) els.btnCloseGuide.addEventListener('click', closeGuide);
 if (els.btnGuideOk) els.btnGuideOk.addEventListener('click', closeGuide);
@@ -2523,9 +2718,10 @@ async function runMapAddressSearch() {
     els.btnMapSearchGo.textContent = '...';
   }
   try {
-    const res = await geocodeSingleAddress(query, 'Пермь');
+    const routeCity = state.stops.length ? detectMainCity(state.stops) : '';
+    const res = await geocodeSingleAddress(query, routeCity || 'Пермь');
     if (!res || res.lat == null || res.lng == null) {
-      alert('Адрес не найден. Попробуйте указать улицу и номер дома (например: Ленина, 50).');
+      alert('Адрес не найден. Попробуйте указать город, улицу и дом (например: Уфа, Пушкина, 45/1).');
       return;
     }
     clearMapSearchMarker();
@@ -2604,6 +2800,88 @@ if (els.mapSearchInput) {
     }
   });
 }
+
+// ---------- v1.020: справочный слой ПВЗ / GDP (Пермь) ----------
+
+function renderPvzLayer() {
+  if (!pvzLayer) return;
+  pvzLayer.clearLayers();
+  if (!state.showPvz || !state.pvzPoints.length) return;
+  // ПВЗ пока заведены только для Перми — не рисуем поверх карт других городов
+  if (state.stops.length > 0 && detectMainCity(state.stops).toLowerCase() !== 'пермь') return;
+  for (const p of state.pvzPoints) {
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="pvz-pin" title="ПВЗ / GDP">${ic('box')}</div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11]
+    });
+    const marker = L.marker([p.lat, p.lon], { icon, zIndexOffset: -100 });
+    marker.bindPopup(
+      `<div class="popup-card pvz-popup">
+        <div class="popup-address">${ic('box')} ПВЗ / GDP${p.approx ? ' <span class="badge badge-neutral">~прибл.</span>' : ''}</div>
+        <div>${escapeHtml(p.address)}</div>
+        <div class="stop-actions" style="margin-top:8px;">
+          <button class="btn-sm" data-pvz-copy="${p.id}" type="button">${ic('copy')} Скопировать адрес</button>
+        </div>
+      </div>`
+    );
+    marker.addTo(pvzLayer);
+  }
+}
+
+function loadPvzPoints() {
+  fetch('./data/pvz_points.json')
+    .then((r) => (r.ok ? r.json() : []))
+    .then((list) => {
+      state.pvzPoints = Array.isArray(list) ? list : [];
+      renderPvzLayer();
+      // Если маршрут уже загружен — досчитать детектор ПВЗ и перерисовать
+      if (state.stops.length > 0) {
+        recalculateAnalysis();
+        renderAll();
+      }
+    })
+    .catch(() => {
+      state.pvzPoints = [];
+    });
+}
+
+// Копирование адреса ПВЗ из попапа (делегированный слушатель — попапы пересоздаются)
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-pvz-copy]');
+  if (!btn) return;
+  const p = state.pvzPoints.find((x) => x.id === btn.dataset.pvzCopy);
+  if (!p) return;
+  const done = () => {
+    btn.innerHTML = `${ic('check')} Скопировано`;
+    setTimeout(() => {
+      btn.innerHTML = `${ic('copy')} Скопировать адрес`;
+    }, 1800);
+  };
+  const fallbackCopy = () => {
+    const ta = document.createElement('textarea');
+    ta.value = p.address;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      done();
+    } catch {
+      // ignore
+    }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(p.address).then(done).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+});
+
+loadPvzPoints();
 
 // Register Service Worker for PWA with auto-reload when a new version activates
 if ('serviceWorker' in navigator) {
