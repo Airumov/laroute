@@ -67,6 +67,8 @@ const REMOVED_STORAGE_KEY = 'routemap_removed_orders_v1';
 const DAILY_SESSION_KEY = 'routemap_daily_session_v1';
 const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
 const PVZ_STORAGE_KEY = 'routemap_pvz_visible_v1';
+const SMART_GPS_STORAGE_KEY = 'routemap_smart_gps_v1';
+const SMART_GPS_HIDDEN_KEY = 'routemap_gps_hidden_v1';
 const TELEMOST_URL = 'https://telemost.360.yandex.ru/join#e764e875-871e-4332-8ed4-59fa686af5e1';
 const DEFAULT_WAREHOUSE = {
   address: 'Пермь, улица Чкалова, 7к',
@@ -132,6 +134,23 @@ function applyCityWarehouse(stops) {
   }
 }
 
+function loadSmartGpsEnabled() {
+  try {
+    return localStorage.getItem(SMART_GPS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadGpsHiddenStops() {
+  try {
+    const arr = JSON.parse(sessionStorage.getItem(SMART_GPS_HIDDEN_KEY) || '[]');
+    return Array.isArray(arr) ? new Set(arr) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
 const state = {
   meta: null,
   orders: [],
@@ -161,6 +180,8 @@ const state = {
   doneOrders: loadDoneOrders(),
   removedOrders: loadRemovedOrders(),
   showPvz: loadPvzVisible(), // тумблер слоя ПВЗ (по умолчанию включён)
+  smartGps: loadSmartGpsEnabled(), // умная подсказка GPS — выключена по умолчанию (BETA)
+  gpsHiddenStops: loadGpsHiddenStops(), // скрытые подсказки GPS — на текущую сессию/маршрут
   pvzPoints: [], // справочный слой ПВЗ / GDP (Пермь)
   cancelledOrders: new Set(),
   geocodeAbort: null
@@ -237,7 +258,14 @@ let mapSearchMarker = null;
 
 function initMap() {
   if (map) return;
-  map = L.map('map', { zoomControl: true, attributionControl: false }).setView([58.0105, 56.2502], 11);
+  map = L.map('map', {
+    zoomControl: true,
+    attributionControl: false,
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 120,
+    inertia: true,
+  }).setView([58.0105, 56.2502], 11);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19
   }).addTo(map);
@@ -893,6 +921,13 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   state.osrmRoute = null;
   state.osrmLoading = false;
   state.pickingStopId = null;
+  state.gpsHiddenStops = new Set();
+  try {
+    sessionStorage.removeItem(SMART_GPS_HIDDEN_KEY);
+  } catch {
+    // ignore
+  }
+  smartGpsHide();
   state.searchQuery = '';
   if (els.searchInput) els.searchInput.value = '';
   cancelPickOnMap();
@@ -917,10 +952,12 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   state.activeFilter = 'all';
   recalculateAnalysis();
 
+  const navWasStart = !els.emptyState.classList.contains('hidden');
   els.emptyState.classList.add('hidden');
   els.topbarActions?.classList.remove('hidden');
   els.controlsBar.classList.remove('hidden');
   els.bottomNav.classList.remove('hidden');
+  if (navWasStart) navPush('route:map');
   switchTab(state.activeTab);
   initMap();
   renderAll();
@@ -1776,6 +1813,10 @@ function renderList() {
         );
       }
 
+      const smsOrder = stop.orders.find((o) => o.phone);
+      const footCount = 1 + (smsOrder ? 1 : 0) + (stop.lat != null ? 1 : 0);
+      const footColsCls = footCount >= 3 ? '' : footCount === 2 ? ' cols-2' : ' cols-1';
+
       const ordersHtml = stop.orders
         .map((o) => {
           const oDone = state.doneOrders.has(o.orderId);
@@ -1804,11 +1845,15 @@ function renderList() {
                       )}</a>`
                     : ''
                 }
-                <button class="btn-sm btn-mark-done ${oDone ? 'done-active' : ''}" data-done-order="${escapeHtml(
+                ${
+                  stop.orders.length > 1
+                    ? `<button class="btn-sm btn-mark-done ${oDone ? 'done-active' : ''}" data-done-order="${escapeHtml(
             o.orderId
           )}" type="button" style="margin-left:auto;">
                   ${oDone ? ' ' + ic('check') + ' Доставлен' : 'Доставить'}
-                </button>
+                </button>`
+                    : ''
+                }
               </div>
             </div>
           `;
@@ -1833,32 +1878,33 @@ function renderList() {
             </div>
           </div>
           ${ordersHtml}
-          <div class="stop-actions">
-            ${
-              stop.orders.length > 1 && !done
-                ? `<button class="btn-sm btn-mark-done" data-mark-all-list="${stop.id}" type="button" style="background:#eff6ff !important;color:#1d4ed8 !important;border-color:#93c5fd !important;">${ic('check')} Доставить все (${
-                    stop.orders.filter((o) => !state.doneOrders.has(o.orderId)).length
-                  })</button>`
-                : ''
-            }
-            <a class="btn-sm" href="${navUrl}" target="_blank" rel="noopener">${ic('compass')} Навигатор</a>
-            ${
-              stop.orders.find((o) => o.phone)
-                ? `<a class="btn-sm btn-sms" href="${buildSmsHref(
-                    stop.orders.find((o) => o.phone).phone,
-                    stop,
-                    stop.orders.find((o) => o.phone)
-                  )}" title="Отправить СМС с ориентировочным временем">${ic('chat')} СМС</a>`
-                : ''
-            }
-            ${
-              stop.lat != null
-                ? `<button class="btn-sm" data-focus-stop="${stop.id}" type="button">${ic('pin')} На карте</button>`
-                : ''
-            }
-            <button class="btn-sm" data-pick-stop="${stop.id}" type="button">${
-              state.pickingStopId === stop.id ? ' ' + ic('x') + ' Отменить' : ' ' + ic('edit') + ' Указать место'
-            }</button>
+          <div class="card-footer">
+            <div class="card-footer-main">
+              ${
+                stop.orders.length > 1
+                  ? done
+                    ? `<span class="btn-sm card-done-label">${ic('check')} Доставлено</span>`
+                    : `<button class="btn-sm btn-deliver-all" data-mark-all-list="${stop.id}" type="button">${ic('check')} Доставить все (${
+                        stop.orders.filter((o) => !state.doneOrders.has(o.orderId)).length
+                      })</button>`
+                  : `<button class="btn-sm btn-mark-done ${done ? 'done-active' : ''}" data-done-order="${escapeHtml(stop.orders[0].orderId)}" type="button">${
+                      done ? ' ' + ic('check') + ' Доставлен' : ' ' + ic('check') + ' Доставить'
+                    }</button>`
+              }
+            </div>
+            <div class="card-footer-row${footColsCls}">
+              <a class="btn-sm" href="${navUrl}" target="_blank" rel="noopener">${ic('compass')} Навигатор</a>
+              ${
+                smsOrder
+                  ? `<a class="btn-sm btn-sms" href="${buildSmsHref(smsOrder.phone, stop, smsOrder)}" title="Отправить СМС с ориентировочным временем">${ic('chat')} СМС</a>`
+                  : ''
+              }
+              ${
+                stop.lat != null
+                  ? `<button class="btn-sm" data-focus-stop="${stop.id}" type="button">${ic('pin')} На карте</button>`
+                  : ''
+              }
+            </div>
           </div>
         </article>
       `;
@@ -2290,9 +2336,23 @@ function renderSettings() {
     </div>
 
     <div class="panel-card">
-      <h3><span>${ic('video')} Канал команды (Яндекс Телемост)</span></h3>
+      <h3><span>${ic('pin')} Умные подсказки</span></h3>
+      <label class="checkbox-row">
+        <input id="chkSmartGps" type="checkbox" ${state.smartGps ? 'checked' : ''} />
+        <span>Умная подсказка доставки по GPS <span class="beta-badge">BETA</span></span>
+      </label>
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        Подсказывает закрытие точки при подъезде к адресу или при возврате в приложение. Пока выключено — геолокация не запрашивается и подсказки не показываются.
+      </p>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('video')} Каналы команды и новости</span></h3>
       <a href="${TELEMOST_URL}" target="_blank" rel="noopener" class="btn-telemost">
         ${ic('video')} Перейти в Яндекс Телемост
+      </a>
+      <a href="https://max.ru" target="_blank" rel="noopener noreferrer" class="btn-telemost btn-max">
+        ${ic('chat')} Перейти в мессенджер MAX
       </a>
     </div>
 
@@ -2376,6 +2436,23 @@ function renderSettings() {
     });
   }
 
+  const chkSmartGps = document.getElementById('chkSmartGps');
+  if (chkSmartGps) {
+    chkSmartGps.addEventListener('change', (e) => {
+      state.smartGps = e.target.checked;
+      try {
+        localStorage.setItem(SMART_GPS_STORAGE_KEY, state.smartGps ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (state.smartGps) {
+        scheduleSmartGpsCheck(true);
+      } else {
+        smartGpsHide();
+      }
+    });
+  }
+
   const shiftInput = document.getElementById('shiftStartInput');
   if (shiftInput) {
     shiftInput.addEventListener('change', (e) => {
@@ -2426,6 +2503,7 @@ function setBarAway(away) {
 
 function switchTab(tab) {
   state.activeTab = tab;
+  navSyncView(`route:${tab}`);
   els.viewMap.classList.toggle('hidden', tab !== 'map');
   els.viewList.classList.toggle('hidden', tab !== 'list');
   els.viewAnalytics.classList.toggle('hidden', tab !== 'analytics');
@@ -2479,13 +2557,17 @@ els.pdfInput.addEventListener('change', async (e) => {
 });
 
 function goToHomeScreen() {
-  if (els.emptyState && !els.emptyState.classList.contains('hidden')) return;
+  if (els.emptyState && !els.emptyState.classList.contains('hidden')) {
+    navSyncView('start');
+    return;
+  }
   if (state.geocodeAbort) {
     state.geocodeAbort.abort();
     state.geocodeAbort = null;
   }
   cancelPickOnMap();
   saveDailySession();
+  smartGpsHide();
   els.progressBanner?.classList.add('hidden');
   hideCenterLoader();
   els.topbarActions?.classList.add('hidden');
@@ -2611,10 +2693,18 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
   els.emptyState?.classList.add(`pattern-${idx + 1}`);
 })();
 
+// v1.031: класс standalone-режима для iOS Safari (fallback, если @media display-mode не поддерживается)
+if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
+  document.body.classList.add('pwa-standalone');
+}
+
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.030',
+  version: 'v 1.032',
   changes: [
+    '<strong>✨ Единый порядок кнопок в карточках заказов</strong> — убрана лишняя кнопка «Указать место», главное действие «Доставить» закреплено внизу карточки, ниже — ровная сетка: Навигатор · СМС · На карте.',
+    '<strong>🧪 Умная подсказка доставки по GPS</strong> — BETA, включается в Настройках: приложение подскажет закрыть точку, когда вы подъехали к адресу или вернулись в приложение.',
+    '<strong>✨ Выровнены иконки в гайде, добавлен возврат по кнопке «Назад» и ссылка на канал в MAX</strong> — легенда «Как читать маркеры» встала по единой сетке, системная кнопка «Назад» больше не сворачивает приложение сразу, а во вкладке «Настройки» появилась кнопка «Перейти в мессенджер MAX».',
     '<strong>📍 ПВЗ/GDP на карте + детектор ошибочных заказов</strong> — 17 точек самовывоза Lamoda по Перми видны отдельным справочным слоем (тумблер в Настройках); заказы, оформленные на адрес ПВЗ, помечаются предупреждением ⚠️ прямо в списке маршрута.',
     '<strong>📦 Заказы на адрес ПВЗ — во вкладке «Районы»</strong> — отдельный блок со списком ошибочных заказов (№ и адрес точки) рядом с «Случайными заказами»; адреса с квартирой больше не считаются ошибкой — клиент просто живёт в доме ПВЗ. Кнопка «Скопировать логисту» формирует отдельный шаблон для ПВЗ, а при обоих типах проблем — общее сообщение из двух блоков.',
     '<strong>🌍 Геокодер городов: Уфа, Казань и другие</strong> — адреса больше не «уезжают» в другой город или в сёла рядом: точная привязка домов по онлайн-геокодеру, офлайн-базы городов — подстраховка без сети; сёла в районах отфильтрованы, распознаётся «пр-д»; поиск на карте ищет в городе текущего маршрута. Порядок для Перми не изменился.',
@@ -2638,6 +2728,7 @@ function openWhatsNew() {
   if (!els.whatsNewModal || !els.whatsNewList) return;
   fillWhatsNew();
   els.whatsNewModal.classList.remove('hidden');
+  navOpenModal('whatsnew');
 }
 
 function initWhatsNewModal() {
@@ -2646,6 +2737,7 @@ function initWhatsNewModal() {
   // Закрытие вешаем всегда — окно можно открыть кнопкой в шапке и после «Понятно»
   const dismiss = () => {
     els.whatsNewModal.classList.add('hidden');
+    navConsumeIfModal('whatsnew');
     try {
       localStorage.setItem(SEEN_VERSION_KEY, APP_RELEASE.version);
     } catch {
@@ -2671,6 +2763,105 @@ function initWhatsNewModal() {
   return true;
 }
 
+// ---------- v 1.031: системная кнопка «Назад» на Android (History API) ----------
+// Модель: pushState для модалок и загрузки маршрута; вкладки пишутся replaceState,
+// поэтому «Назад» со любой второстепенной вкладки сразу ведёт на «Карту».
+let navConsumingPop = false;
+
+function navViewOfState() {
+  return history.state && typeof history.state.view === 'string' ? history.state.view : 'start';
+}
+
+function navPush(view) {
+  if (navViewOfState() === view) return;
+  try {
+    history.pushState({ view }, '');
+  } catch (e) {
+    // история недоступна — навигация «Назад» просто не запомнится
+  }
+}
+
+function navSyncView(view) {
+  if (navViewOfState() === view) return;
+  try {
+    history.replaceState({ view }, '');
+  } catch (e) {
+    // ignore
+  }
+}
+
+function navIsModalOpen(key) {
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : null;
+  return !!el && !el.classList.contains('hidden');
+}
+
+function navCloseModal(key) {
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : null;
+  if (el) el.classList.add('hidden');
+}
+
+function navOpenModal(key) {
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : null;
+  if (!el) return;
+  el.classList.remove('hidden');
+  navPush(`modal:${key}`);
+}
+
+// Закрытие модалки кнопкой/фоном: потребить её шаг истории, чтобы следующий «Назад» не пропускал
+function navConsumeIfModal(key) {
+  if (navViewOfState() !== `modal:${key}`) return;
+  navConsumingPop = true;
+  try {
+    history.back();
+  } catch (e) {
+    navConsumingPop = false;
+  }
+}
+
+function handleAppBack() {
+  const consuming = navConsumingPop;
+  navConsumingPop = false;
+  if (consuming) return;
+
+  const view = navViewOfState();
+  // Шаг 1: открыта модалка/шторка — закрыть её
+  if (navIsModalOpen('guide')) {
+    navCloseModal('guide');
+    navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
+    return;
+  }
+  if (navIsModalOpen('whatsnew')) {
+    navCloseModal('whatsnew');
+    navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
+    return;
+  }
+  // Нет загруженного маршрута — мы на стартовом экране: шаг 4, не мешаем свернуть PWA
+  if (els.emptyState && !els.emptyState.classList.contains('hidden')) {
+    navSyncView('start');
+    return;
+  }
+  // Шаг 2: второстепенная вкладка — сразу на «Карту»
+  if (state.activeTab && state.activeTab !== 'map') {
+    switchTab('map');
+    navPush('route:map');
+    return;
+  }
+  // Шаг 3: «Карта» — на стартовый экран (маршрут остаётся в памяти, «Продолжить» вернёт)
+  if (view === 'start' || view.startsWith('route:')) {
+    goToHomeScreen();
+    navSyncView('start');
+    return;
+  }
+  // Шаг 4: стартовый экран — Android штатно сворачивает PWA
+}
+
+try {
+  history.replaceState({ view: 'start' }, '');
+} catch (e) {
+  // ignore
+}
+window.addEventListener('popstate', handleAppBack);
+
 // Startup release notes & support toast
 const showedWhatsNew = initWhatsNewModal();
 if (!showedWhatsNew) {
@@ -2680,9 +2871,11 @@ if (!showedWhatsNew) {
 // Visual guide modal
 const openGuide = () => {
   if (els.guideModal) els.guideModal.classList.remove('hidden');
+  navOpenModal('guide');
 };
 const closeGuide = () => {
   if (els.guideModal) els.guideModal.classList.add('hidden');
+  navConsumeIfModal('guide');
 };
 if (els.btnGuideTop) els.btnGuideTop.addEventListener('click', openGuide);
 if (els.btnWhatsNewEmpty) els.btnWhatsNewEmpty.addEventListener('click', openWhatsNew);
@@ -2879,6 +3072,181 @@ document.addEventListener('click', (e) => {
   } else {
     fallbackCopy();
   }
+});
+
+// ---------- v1.032: умная подсказка доставки по GPS (BETA) ----------
+// Сценарий «второго телефона»: приложение само подсказывает закрыть точку,
+// когда курьер физически у адреса. Только при включённом тумблере в Настройках.
+const SMART_GPS_RADIUS_M = 55;
+const SMART_GPS_THROTTLE_MS = 17000;
+let smartGpsLastCheckAt = 0;
+let smartGpsChecking = false;
+
+function saveGpsHiddenStops() {
+  try {
+    sessionStorage.setItem(SMART_GPS_HIDDEN_KEY, JSON.stringify([...state.gpsHiddenStops]));
+  } catch {
+    // ignore
+  }
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (x) => (x * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function smartGpsHide() {
+  const el = document.getElementById('smartGpsHint');
+  if (el) el.classList.remove('visible');
+}
+
+function shortStopAddress(stop) {
+  const raw = stop.rawAddress || stop.normAddress || '';
+  return raw
+    .replace(/,?\s*(?:кв|квартира|офис)\s*\.?\s*№?\s*[0-9]+[а-яa-z]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/,+$/, '')
+    .trim();
+}
+
+function scheduleSmartGpsCheck(force = false) {
+  if (!state.smartGps) {
+    smartGpsHide();
+    return;
+  }
+  if (!state.stops.length) {
+    smartGpsHide();
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - smartGpsLastCheckAt < SMART_GPS_THROTTLE_MS) return;
+  smartGpsLastCheckAt = now;
+  if (!navigator.geolocation || smartGpsChecking) return;
+  smartGpsChecking = true;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      smartGpsChecking = false;
+      if (pos && pos.coords) handleSmartGpsPosition(pos.coords.latitude, pos.coords.longitude);
+    },
+    () => {
+      smartGpsChecking = false;
+    },
+    { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
+  );
+}
+
+function handleSmartGpsPosition(lat, lng) {
+  if (!state.smartGps) return;
+  const active = state.stops.filter(
+    (s) => s.lat != null && s.lng != null && !isStopDone(s) && !isStopCancelled(s)
+  );
+  if (!active.length) {
+    smartGpsHide();
+    return;
+  }
+  const near = active
+    .filter((s) => haversineMeters(lat, lng, s.lat, s.lng) <= SMART_GPS_RADIUS_M)
+    .sort(
+      (a, b) =>
+        (a.recommendedIndex ?? 99999) - (b.recommendedIndex ?? 99999) ||
+        (a.minOrderNum ?? 99999) - (b.minOrderNum ?? 99999)
+    );
+  const target = near[0];
+  if (!target || state.gpsHiddenStops.has(target.id)) {
+    smartGpsHide();
+    return;
+  }
+  const k = target.recommendedIndex ?? 99999;
+  const prev = active
+    .filter((s) => s.id !== target.id && (s.recommendedIndex ?? 99999) < k)
+    .sort((a, b) => (a.recommendedIndex ?? 99999) - (b.recommendedIndex ?? 99999));
+  const prevGroup = prev.length >= 1 && prev.length <= 4 ? prev : null;
+  if (prevGroup && prevGroup.some((s) => state.gpsHiddenStops.has(s.id))) {
+    smartGpsHide();
+    return;
+  }
+  renderSmartGpsHint(target, prevGroup);
+}
+
+function renderSmartGpsHint(target, prevGroup) {
+  const el = document.getElementById('smartGpsHint');
+  if (!el) return;
+  const num = target.recommendedIndex ?? target.minOrderNum ?? '?';
+  const multi = target.orders.length > 1;
+  const remaining = target.orders.filter((o) => !state.doneOrders.has(o.orderId)).length;
+  if (remaining === 0) {
+    smartGpsHide();
+    return;
+  }
+  const addr = shortStopAddress(target);
+  const head = `<div class="smart-gps-title">${ic('pin')} Вы рядом: №${num} · ${escapeHtml(addr)}${
+    multi ? ` · ${target.orders.length} зак.` : ''
+  }</div>`;
+  const hideIds = [target.id, ...(prevGroup ? prevGroup.map((s) => s.id) : [])];
+  let actions = '';
+  let sub = '';
+  if (prevGroup) {
+    const nums = prevGroup.map((s) => `№${s.recommendedIndex ?? s.minOrderNum ?? '?'}`).join(', ');
+    sub = `<div class="smart-gps-sub">Похоже, ${
+      prevGroup.length === 1 ? 'предыдущая точка' : 'предыдущие точки'
+    } (${nums}) ${prevGroup.length === 1 ? 'уже пройдена' : 'уже пройдены'}</div>`;
+    actions = `<div class="smart-gps-actions sgp-stack">
+      <button type="button" class="btn-sm sgp-main" data-sgp-close-prev>${ic('check')} Закрыть предыдущие и №${num}</button>
+      <div class="sgp-row">
+        <button type="button" class="btn-sm sgp-soft" data-sgp-only>${ic('check')} Только №${num}</button>
+        <button type="button" class="btn-sm" data-sgp-hide>Скрыть</button>
+      </div>
+    </div>`;
+  } else {
+    actions = `<div class="smart-gps-actions">
+      <button type="button" class="btn-sm sgp-main" data-sgp-main>${
+        multi ? `${ic('check')} Доставить все (${remaining})` : `${ic('check')} Доставить`
+      }</button>
+      <button type="button" class="btn-sm" data-sgp-hide>Скрыть</button>
+    </div>`;
+  }
+  el.innerHTML = head + sub + actions;
+  const btnHide = el.querySelector('[data-sgp-hide]');
+  if (btnHide) {
+    btnHide.addEventListener('click', () => {
+      hideIds.forEach((id) => state.gpsHiddenStops.add(id));
+      saveGpsHiddenStops();
+      smartGpsHide();
+    });
+  }
+  const btnMain = el.querySelector('[data-sgp-main]');
+  if (btnMain) {
+    btnMain.addEventListener('click', () => {
+      markAllStopOrdersDone(target.id);
+      smartGpsHide();
+    });
+  }
+  const btnPrev = el.querySelector('[data-sgp-close-prev]');
+  if (btnPrev) {
+    btnPrev.addEventListener('click', () => {
+      prevGroup.forEach((s) => markAllStopOrdersDone(s.id));
+      markAllStopOrdersDone(target.id);
+      smartGpsHide();
+    });
+  }
+  const btnOnly = el.querySelector('[data-sgp-only]');
+  if (btnOnly) {
+    btnOnly.addEventListener('click', () => {
+      markAllStopOrdersDone(target.id);
+      smartGpsHide();
+    });
+  }
+  el.classList.add('visible');
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') scheduleSmartGpsCheck();
 });
 
 loadPvzPoints();

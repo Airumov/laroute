@@ -690,9 +690,9 @@ html, body {
 }
 
 .fab-pill {
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   border: 1px solid rgba(255, 255, 255, 0.6);
   border-radius: 999px;
   padding: 8px 13px;
@@ -1577,10 +1577,17 @@ html, body {
 }
 
 .guide-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 17px;
   font-weight: 800;
   color: #0f172a;
   margin: 0;
+}
+
+.guide-header h2 .ic {
+  flex-shrink: 0;
 }
 
 .guide-header p {
@@ -1645,6 +1652,14 @@ html, body {
   margin: 0 0 4px;
 }
 
+.guide-step-content p .ic,
+.guide-disclaimer .ic {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+}
+
 .guide-step-content p {
   font-size: 12.5px;
   color: #475569;
@@ -1655,17 +1670,35 @@ html, body {
 .guide-visual-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 8px;
+  gap: 11px; /* +3px: кольцо «23» больше не прилипает к зелёному квадрату сверху */
   margin-top: 6px;
 }
 
 .guide-visual-item {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 12px;
   font-size: 12px;
   color: #334155;
   line-height: 1.35;
+}
+
+/* Левый слот легенды: фикс. ширина, центры всех маркеров на одной вертикали */
+.guide-visual-item > span:first-child {
+  flex-shrink: 0;
+}
+
+/* центр 28px-маркера = центр первой строки (12px x 1.35 = 16.2px -> margin-top -6px) */
+.guide-visual-item .custom-pin {
+  margin: -6px 0 0 2px; /* +2px по горизонтали: центр в общем слоте 32px */
+}
+
+.guide-visual-item .custom-pin.is-short-window {
+  margin: -8px 0 0; /* 32px выше на 2px, центр там же на первой строке */
+}
+
+.guide-visual-item .guide-wh-badge {
+  margin: -6px 0 0 2px;
 }
 
 .guide-wh-badge {
@@ -1711,6 +1744,10 @@ html, body {
 }
 
 .guide-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
   padding: 4px 9px;
   border-radius: 7px;
   border: 1px solid #cbd5e1;
@@ -1718,6 +1755,13 @@ html, body {
   font-size: 11.5px;
   font-weight: 600;
   color: #0f172a;
+}
+
+.guide-mini-btn .ic {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
 }
 
 .guide-mini-btn.sms {
@@ -1750,7 +1794,7 @@ html, body {
 .map-search-box {
   position: absolute;
   top: auto;
-  bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--nav-reserve, 96px) + 16px);
   left: 12px;
   right: 12px;
   z-index: 950;
@@ -1988,6 +2032,14 @@ html, body {
 
 .btn-telemost:active {
   transform: scale(0.97);
+}
+
+.btn-telemost.btn-max {
+  margin-top: 9px;
+  background: #edf2fe;
+  color: var(--primary);
+  border: 1px solid #c7d7fe;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
 }
 
 .mode-pill {
@@ -2466,7 +2518,7 @@ html, body {
 /* контент списков: отступ под капсулы и под нижнюю плашку */
 .view-scroll {
   padding-top: calc(var(--filter-h, 0px) + 12px);
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--nav-reserve, calc(96px + env(safe-area-inset-bottom, 0px)));
 }
 
 /* кнопка «Маршрут» и зум — под рядом капсул */
@@ -2481,7 +2533,7 @@ html, body {
 }
 
 #viewMap .leaflet-bottom {
-  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  bottom: var(--nav-reserve, calc(96px + env(safe-area-inset-bottom, 0px)));
 }
 
 /* зум-кнопки карты в общей концепции дизайна */
@@ -2490,9 +2542,9 @@ html, body {
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
   border-radius: 14px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .leaflet-control-zoom a {
@@ -2580,6 +2632,22 @@ html, body {
   color: #15803d !important;
 }
 
+/* v1.031: резерв высоты под нижнюю панель — компактный в браузере, полный в PWA
+   (лишний env-отступ не раздувает щель между контентом/картой и панелью) */
+:root {
+  --nav-reserve: calc(96px + min(env(safe-area-inset-bottom, 0px), 6px) + max(0px, calc(env(safe-area-inset-bottom, 0px) - 24px)));
+}
+
+@media (display-mode: standalone) {
+  :root {
+    --nav-reserve: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.pwa-standalone {
+  --nav-reserve: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
 /* нижняя навигация: овальная парящая плашка поверх карты */
 .bottom-nav {
   position: fixed;
@@ -2592,8 +2660,21 @@ html, body {
   -webkit-backdrop-filter: blur(10px);
   border: none;
   border-radius: 24px;
-  padding: 7px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  /* v1.031: в браузере — компактный нижний отступ, без белого «подвала» под подписями */
+  padding: 7px 8px calc(8px + min(env(safe-area-inset-bottom, 0px), 6px));
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}
+
+/* v1.031: в установленном PWA — прежний полный нижний отступ (Home Indicator, жестовые зоны, закруглённые углы) */
+@media (display-mode: standalone) {
+  .bottom-nav {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* v1.031: iOS Safari — дубль через класс, если display-mode в @media не поддерживается */
+.pwa-standalone .bottom-nav {
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
 .nav-tab {
@@ -2768,9 +2849,9 @@ html, body {
 .filter-pill {
   pointer-events: auto;
   border: 1px solid rgba(255, 255, 255, 0.6);
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   color: var(--text-muted);
   font-size: 12px;
   padding: 6px 11px;
@@ -2839,9 +2920,7 @@ html, body {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.82);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.95);
   border: 1px solid rgba(37, 99, 235, 0.35);
   color: #2563eb;
   display: flex;
@@ -2899,3 +2978,133 @@ html, body {
 }
 .warn-row:last-child { margin-bottom: 0; }
 .warn-row-pvz { border-left-color: #f97316; }
+
+/* ---------- v1.032: единый 2-рядный подвал карточки заказа ---------- */
+.card-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.card-footer-main .btn-sm {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 38px;
+}
+.card-footer-main .btn-deliver-all {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  border: 1px solid #93c5fd !important;
+}
+.card-footer-main .btn-mark-done.done-active,
+.card-footer-main .card-done-label {
+  background: var(--success-bg) !important;
+  color: var(--success) !important;
+  border: 1px solid #86efac !important;
+}
+.card-footer-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.card-footer-row.cols-2 { grid-template-columns: repeat(2, 1fr); }
+.card-footer-row.cols-1 { grid-template-columns: 1fr; }
+.card-footer-row .btn-sm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 7px 4px !important;
+  overflow: hidden;
+}
+
+/* ---------- v1.032: бейдж BETA в настройках ---------- */
+.beta-badge {
+  display: inline-block;
+  vertical-align: 1px;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ede9fe;
+  color: #6d28d9;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+/* ---------- v1.032: умная подсказка доставки по GPS (BETA) ---------- */
+.smart-gps {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(var(--nav-reserve, 96px) + 12px);
+  z-index: 45;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+  padding: 10px 12px;
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 0.26s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.smart-gps.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+.smart-gps-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+.smart-gps-title .ic {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.smart-gps-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #b45309;
+  font-weight: 600;
+}
+.smart-gps-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.smart-gps-actions .btn-sm {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  min-height: 34px;
+}
+.smart-gps-actions .btn-sm.sgp-main {
+  background: var(--primary) !important;
+  color: #ffffff !important;
+  flex: 2;
+}
+.smart-gps-actions.sgp-stack { flex-direction: column; }
+.sgp-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.sgp-row .btn-sm { min-height: 32px; }
+.smart-gps-actions.sgp-stack .sgp-main { flex: none; width: 100%; }
