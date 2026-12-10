@@ -29,7 +29,7 @@
     <header class="topbar">
       <div id="brandHomeBtn" class="brand">
         <div class="brand-text">
-          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.032</span></h1>
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.039</span></h1>
           <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
@@ -63,8 +63,21 @@
       <button id="btnCancelPick" class="btn-sm" type="button">Отмена</button>
     </div>
 
-    <!-- Summary & Filter Bar: сводка-шторка в обычном потоке, толкает карту вниз -->
+    <!-- Summary & Filter Bar: сводка-шторка в обычном потоке; v1.033: единый слот шапки — на «Карте» Сводка, на «Маршруте» Поиск (высота шапки не меняется) -->
     <section id="controlsBar" class="controls-bar hidden">
+                <div id="slotSearch" class="slot-search">
+          <div class="slot-search-inner">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input
+              id="searchInput"
+              class="search-input slot-search-input"
+              type="search"
+              placeholder="Поиск по адресу, клиенту, телефону, заказу..."
+              autocomplete="off"
+            />
+            <button id="slotSearchClear" class="slot-search-clear" type="button" aria-label="Очистить поиск">&times;</button>
+          </div>
+        </div>
         <div id="summaryStrip" class="summary-strip" role="button" tabindex="0" title="Нажмите — светофор и детали смены">
           <div id="statsRow" class="stats-row"></div>
           <span class="summary-light" aria-hidden="true">
@@ -150,12 +163,6 @@
       <!-- List / Route View -->
       <section id="viewList" class="view-panel view-scroll hidden">
         <div class="list-toolbar">
-          <input
-            id="searchInput"
-            class="search-input"
-            type="search"
-            placeholder="Поиск по адресу, клиенту, телефону, заказу..."
-          />
           <select id="sortSelect" class="sort-select" aria-label="Сортировка">
             <option value="recommended">Рекомендуемый порядок</option>
             <option value="loading">Погрузка в кузов (LIFO)</option>
@@ -359,7 +366,7 @@
         <div class="guide-step">
           <div class="guide-step-num">6</div>
           <div class="guide-step-content">
-            <h3>ПВЗ (GDP) и «чужие» районы</h3>
+            <h3>ПВЗ и «чужие» районы</h3>
             <p>На карте есть справочный слой ПВЗ — светлые маркеры с логотипом Lamoda (включается во вкладке <strong>«Настройки»</strong>). Если заказ случайно оформлен на адрес ПВЗ (а не самовывозом), во вкладке <strong>«Районы»</strong> появится блок <strong>«📦 Заказы на адрес ПВЗ»</strong> — проверьте точки или скопируйте готовый шаблон логисту. Рядом — строки выбросов вне района с расстоянием от центра; там же кнопки копирования шаблонов для логиста.</p>
           </div>
         </div>
@@ -389,7 +396,7 @@
     <div class="guide-card whats-new-card">
       <div class="guide-header whats-new-header">
         <div>
-          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.032</span>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.039</span>
           <h2 id="whatsNewTitle">Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
         </div>
         <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>

@@ -2640,12 +2640,12 @@ html, body {
 
 @media (display-mode: standalone) {
   :root {
-    --nav-reserve: calc(96px + env(safe-area-inset-bottom, 0px));
+    --nav-reserve: calc(96px + max(0px, calc(env(safe-area-inset-bottom, 0px) - 24px)));
   }
 }
 
 .pwa-standalone {
-  --nav-reserve: calc(96px + env(safe-area-inset-bottom, 0px));
+  --nav-reserve: calc(96px + max(0px, calc(env(safe-area-inset-bottom, 0px) - 24px)));
 }
 
 /* нижняя навигация: овальная парящая плашка поверх карты */
@@ -2665,16 +2665,16 @@ html, body {
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
 }
 
-/* v1.031: в установленном PWA — прежний полный нижний отступ (Home Indicator, жестовые зоны, закруглённые углы) */
+/* v1.033: в PWA компактный отступ — max(8px, env−16px): панель прикрывает закруглённые углы экрана, но без широкой пустой полосы под подписями */
 @media (display-mode: standalone) {
   .bottom-nav {
-    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: max(8px, calc(env(safe-area-inset-bottom, 0px) - 16px));
   }
 }
 
 /* v1.031: iOS Safari — дубль через класс, если display-mode в @media не поддерживается */
 .pwa-standalone .bottom-nav {
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(8px, calc(env(safe-area-inset-bottom, 0px) - 16px));
 }
 
 .nav-tab {
@@ -2915,7 +2915,7 @@ html, body {
 }
 
 
-/* ---------- v1.020: справочный слой ПВЗ (GDP) ---------- */
+/* ---------- v1.020: справочный слой ПВЗ ---------- */
 .pvz-pin {
   width: 22px;
   height: 22px;
@@ -3108,3 +3108,91 @@ html, body {
 }
 .sgp-row .btn-sm { min-height: 32px; }
 .smart-gps-actions.sgp-stack .sgp-main { flex: none; width: 100%; }
+
+/* ---------- v1.033: единый слот шапки — «Сводка» ↔ «Поиск» (фикс дёрганья карты) ---------- */
+/* ControlsBar держится в потоке одной высоты на «Карте» и «Маршруте»: в слоте — Сводка на «Карте»
+   и строка поиска на «Маршруте». Высота шапки и положение капсул (.filter-row) не меняются,
+   поэтому возврат на «Карту» не вызывает reflow и скачков Leaflet. */
+.slot-search {
+  position: absolute;
+  top: 2px;
+  left: 10px;
+  right: 10px;
+  bottom: 6px;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.slot-search-inner {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.slot-search-inner .ic {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: #64748b;
+}
+.slot-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0;
+  font-size: 15px;
+  color: #0f172a;
+}
+.slot-search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.controls-bar.slot-search-on .slot-search {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.controls-bar .summary-strip {
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.controls-bar.slot-search-on .summary-strip {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* мгновенное сворачивание шторки при смене вкладки (без 0.34s анимации) */
+.controls-bar.no-anim .curtain-panel,
+.controls-bar.no-anim .curtain-inner,
+.controls-bar.no-anim .summary-chev {
+  transition: none !important;
+}
+
+/* v1.033: поиск уехал в шапку — сортировка в тулбаре не растягивается */
+.list-toolbar > #sortSelect { flex: 0 0 auto; }
+
+/* v1.033-fix: кнопка очистки поиска в слоте шапки — видна, только когда поле непустое */
+.slot-search-clear {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #eef2f7;
+  color: #64748b;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.slot-search .slot-search-input:not(:placeholder-shown) + .slot-search-clear {
+  display: inline-flex;
+}

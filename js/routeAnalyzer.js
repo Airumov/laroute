@@ -562,7 +562,7 @@ function buildLogisticsTips(
     const pvzOrderCount = pvzStops.reduce((n, s) => n + activeOrdersOf(s).length, 0);
     const nums = pvzStops.map((s) => `№${s.minOrderNum ?? s.recommendedIndex ?? '?'}`).join(', ');
     tips.push(
-      `⚠️ Заказы на адрес ПВЗ (GDP): ${pvzOrderCount} зак. в ${pvzStops.length} точ. → ${nums}. Возможно, клиент ошибся со способом доставки — проверьте их или скопируйте логисту во вкладке «Районы».`
+      `⚠️ Заказы на адрес ПВЗ: ${pvzOrderCount} зак. в ${pvzStops.length} точ. → ${nums}. Возможно, клиент ошибся со способом доставки — проверьте их или скопируйте логисту во вкладке «Районы».`
     );
   }
 
@@ -741,7 +741,13 @@ function greedyChainFrom(pool, anchor, reverse = false) {
     for (let i = 0; i < remaining.length; i++) {
       const s = remaining[i];
       const d = haversineKm(cur.lat, cur.lng, s.lat, s.lng);
-      const outlierPenalty = s.isOutlier && !s._coLocated ? OUTLIER_TAIL_PENALTY_KM : 0;
+      // v1.034: штраф маятника — только для по-настоящему изолированных точек.
+      // Если у точки есть сосед по маршруту ближе 1.8 км — это локальный микрорайон,
+      // она едет в общем географическом порядке и не выкидывается в хвост волны
+      const outlierPenalty =
+        s.isOutlier && !s._coLocated && (s.nearestNeighborKm == null || s.nearestNeighborKm > 1.8)
+          ? OUTLIER_TAIL_PENALTY_KM
+          : 0;
       const priorityNudge = Math.min(0.08, s.priorityScore * 0.001);
       // Чем раньше дедлайн точки относительно самого позднего в пуле,
       // тем больше мысленная скидка на расстояние (максимум 250 м)
@@ -793,7 +799,11 @@ function buildNearestChain(pool, startPoint, endPoint = null) {
   // «Маятник»: отдалённые точки закрепляем в конце цепочки независимо от 2-opt:
   // район объезжается одним заходом в конце интервала, без зигзагов в середине дня.
   // Точки, встроенные «в тот же дом», уже на месте соседа — их не сдвигаем
-  const isTailOutlier = (s) => s.isOutlier && !s._coLocated;
+  // v1.034: в хвост уезжают только изолированные точки (без соседа ближе 1.8 км).
+  // Точка рядом с соседом из того же интервала — часть локального микрорайона:
+  // едет в общем географическом порядке сразу после соседа, а не в самом конце
+  const isTailOutlier = (s) =>
+    s.isOutlier && !s._coLocated && (s.nearestNeighborKm == null || s.nearestNeighborKm > 1.8);
   if (best.some(isTailOutlier)) {
     best = [...best.filter((s) => !isTailOutlier(s)), ...best.filter(isTailOutlier)];
   }
@@ -859,11 +869,15 @@ function computeRecommendedOrder(
         continue;
       }
 
+      // v1.038: предохранитель дедлайна — перенос разрешён, только если от начала
+      // новой волны до дедлайна переносимой точки остаётся минимум 75 минут:
+      // утренние точки 9:00–14:00 больше не уезжают в волну 13:00–18:00
       const targetWaveIdx = orderedNarrowWaves.findIndex(
         (lw, idx) =>
           idx > wIdx &&
           lw.t.start <= earlyWave.t.end &&
           lw.t.start >= earlyWave.t.end - 120 &&
+          lw.t.start < earlyWave.t.end - 75 &&
           lw.stops.some((ls) => haversineKm(s.lat, s.lng, ls.lat, ls.lng) <= 3.5)
       );
       if (targetWaveIdx === -1) continue;
@@ -959,7 +973,44 @@ function computeRecommendedOrder(
     return Number.isFinite(citySpeedKmh) && citySpeedKmh >= 12 ? citySpeedKmh : 25;
   };
 
-  const advanceClockAndAbsorb = (stop) => {
+  // v1.039: время в пути (по прямой с roadFactor) до ближайшей точки волны q;
+  // 0, если текущей позиции нет (старт маршрута)
+  const travelTimeToWaveMin = (q) => {
+    if (!currentPoint) return 0;
+    let minD = Infinity;
+    for (const s of q.stops) {
+      const d = haversineKm(currentPoint.lat, currentPoint.lng, s.lat, s.lng);
+      if (d < minD) minD = d;
+    }
+    for (const s of q.bridged) {
+      const d = haversineKm(currentPoint.lat, currentPoint.lng, s.lat, s.lng);
+      if (d < minD) minD = d;
+    }
+    return minD === Infinity ? 0 : (minD * roadFactorKm(minD) / speedFor(minD)) * 60;
+  };
+  // v1.039: краткое окно (длительность <= 120 мин), пора которого уже подошла:
+  // с учётом дороги мы приедем к его началу (или оно уже открыто) ЛИБО его дедлайн горит (<= 75 мин)
+  const imminentShortWave = () => waveQueues.find((q) =>
+    q.t.duration <= 120 &&
+    (q.stops.length > 0 || q.bridged.length > 0) &&
+    (simTime + travelTimeToWaveMin(q) >= q.t.start - 10 || q.t.end - simTime <= 75)
+  );
+
+  // v1.039: плотность маршрута — медианный разброс точек от центра и медианный
+  // ближайший сосед. Плотный маршрут: сосед <= 0.9 км И разброс <= 3 км —
+  // радиус подхвата 9–21 рядом с точкой строго 0.7 км. Средний/сильный разброс:
+  // радиус до 1.5 км с усиленной защитой тайминга
+  const medianOf = (arr) => {
+    const a = [...arr].sort((x, y) => x - y);
+    if (a.length === 0) return 0;
+    const mid = Math.floor(a.length / 2);
+    return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
+  };
+  const medianSpreadKm = medianOf(withCoords.map((s) => s.distFromCenterKm).filter((v) => v != null));
+  const medianNeighborKm = medianOf(withCoords.map((s) => s.nearestNeighborKm).filter((v) => v != null));
+  const denseRoute = medianNeighborKm <= 0.9 && medianSpreadKm <= 3.0;
+
+  const advanceClockAndAbsorb = (stop, upcomingStops = []) => {
     const win = parseIntervalMinutes(stop.primaryInterval);
     const maxStopServiceMin = Math.max(20, serviceMinPerOrder);
     const stopServiceDur = Math.min(maxStopServiceMin, Math.max(1, stop.orders.length) * serviceMinPerOrder);
@@ -985,15 +1036,40 @@ function computeRecommendedOrder(
         const dToW = haversineKm(currentPoint.lat, currentPoint.lng, w.lat, w.lng);
         const dWToStop = haversineKm(w.lat, w.lng, stop.lat, stop.lng);
         const detourKm = dToW + dWToStop - directKm;
-        if (detourKm > maxDetourKm) continue;
 
+        // ETA до узкой точки считаем ДО проверки бюджета отклонения
         const wLegMin = (dToW * roadFactorKm(dToW) / speedFor(dToW)) * 60;
         const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
         const wFinish = Math.max(simTime + wLegMin, wWin.start) + wService;
         const stopLegAfterW = (dWToStop * roadFactorKm(dWToStop) / speedFor(dWToStop)) * 60;
         const stopFinishEst = Math.max(wFinish + stopLegAfterW, win.start) + stopServiceDur;
 
-        if (stopFinishEst <= win.end && dToW < bestWideDist) {
+        // v1.036: жёсткий предохранитель зелёной зоны — оцениваем финиш ВСЕЙ текущей
+        // волны после гипотетического заезда на w, а не только следующей точки:
+        // extraDetourAndServiceMin = проезд до w + ожидание окна + обслуживание w;
+        // remainingWaveWorkMin = проезд w -> stop -> остаток цепочки + обслуживание
+        const extraDetourAndServiceMin = wFinish - simTime;
+        let waveDeadline = win.end;
+        let remainingWaveWorkMin = 0;
+        let prevPt = w;
+        const chainAfterW = [stop, ...upcomingStops];
+        for (const rs of chainAfterW) {
+          const rWin = parseIntervalMinutes(rs.primaryInterval);
+          if (rWin.end < waveDeadline) waveDeadline = rWin.end;
+          remainingWaveWorkMin += Math.min(maxStopServiceMin, Math.max(1, rs.orders.length) * serviceMinPerOrder);
+          const dd = haversineKm(prevPt.lat, prevPt.lng, rs.lat, rs.lng);
+          remainingWaveWorkMin += (dd * roadFactorKm(dd) / speedFor(dd)) * 60;
+          prevPt = rs;
+        }
+        const projectedWaveSlack = waveDeadline - (simTime + extraDetourAndServiceMin + remainingWaveWorkMin);
+
+        // v1.037: классический бюджет отклонения 1.5..2.5 км (расширение 3.2 км убрано);
+        // подхват разрешён, только если после заезда на w вся волна укладывается
+        // в дедлайн с запасом >= 25 мин — лишние заезды 9–21 не сдвигают тайминг
+        if (detourKm > maxDetourKm) continue;
+        if (projectedWaveSlack < 25) continue;
+
+        if (stopFinishEst <= win.end - 25 && dToW < bestWideDist) {
           bestWideDist = dToW;
           bestWideIdx = i;
         }
@@ -1020,16 +1096,49 @@ function computeRecommendedOrder(
     currentPoint = stop;
 
     // Подхват «весь день» рядом с только что посещённой точкой (в одном дворе / соседнем доме).
-    // Время наездки и обслуживание добавляем честно — иначе последующие ETA занижаются
+    // Время наездки и обслуживание добавляем честно — иначе последующие ETA занижаются.
+    // v1.037: классический радиус 0.7 км; заезд разрешён, только если после него
+    // вся текущая волна укладывается в свой дедлайн с запасом >= 25 мин
+    // v1.039: адаптивный радиус по плотности маршрута — плотный: строго 0.7;
+    // средний/сильный разброс: до 1.5 км, но только при открытом окне w, без горящего
+    // краткого окна впереди и с запасом волны после заезда >= 45 мин
+    const nearRadius = denseRoute ? 0.7 : 1.5;
     if (waveWide.length > 0) {
       for (let i = waveWide.length - 1; i >= 0; i--) {
         const w = waveWide[i];
         if (w === stop) continue;
         const dNear = haversineKm(currentPoint.lat, currentPoint.lng, w.lat, w.lng);
-        if (dNear > 0.7) continue;
         const wWin = parseIntervalMinutes(w.primaryInterval);
+        if (dNear > nearRadius) continue;
+        if (!denseRoute) {
+          if (wWin.start > simTime + 15) continue;
+          if (imminentShortWave()) continue;
+        }
+
         const wService = Math.min(maxStopServiceMin, Math.max(1, w.orders.length) * serviceMinPerOrder);
-        simTime = Math.max(simTime + (dNear * roadFactorKm(dNear) / speedFor(dNear)) * 60, wWin.start) + wService;
+        const simAfterW = Math.max(simTime + (dNear * roadFactorKm(dNear) / speedFor(dNear)) * 60, wWin.start) + wService;
+
+        const extraDetourAndServiceMin = simAfterW - simTime;
+        let waveDeadline = win.end;
+        let remainingWaveWorkMin = 0;
+        let remCount = 0;
+        let prevPt = w;
+        for (const rs of upcomingStops) {
+          const rWin = parseIntervalMinutes(rs.primaryInterval);
+          if (rWin.end < waveDeadline) waveDeadline = rWin.end;
+          remainingWaveWorkMin += Math.min(maxStopServiceMin, Math.max(1, rs.orders.length) * serviceMinPerOrder);
+          const dd = haversineKm(prevPt.lat, prevPt.lng, rs.lat, rs.lng);
+          remainingWaveWorkMin += (dd * roadFactorKm(dd) / speedFor(dd)) * 60;
+          prevPt = rs;
+          remCount += 1;
+        }
+        const projectedWaveSlack = waveDeadline - (simTime + extraDetourAndServiceMin + remainingWaveWorkMin);
+
+        // Если остаток волны пуст — заезд ни на что не влияет, проверка не блокирует.
+        // v1.039: при расширенном радиусе запас строже — 45 мин вместо 25
+        if (remCount > 0 && projectedWaveSlack < (denseRoute ? 25 : 45)) continue;
+
+        simTime = simAfterW;
         route.push(w);
         currentPoint = w;
         waveWide.splice(i, 1);
@@ -1037,11 +1146,39 @@ function computeRecommendedOrder(
     }
   };
 
-  const appendPoolOptimized = (pool, endAnchor = null) => {
+  const appendPoolOptimized = (pool, endAnchor = null, srcWave = null) => {
     if (pool.length === 0) return;
     const optimized = buildNearestChain(pool, currentPoint, endAnchor);
-    for (const stop of optimized) {
-      advanceClockAndAbsorb(stop);
+    for (let oi = 0; oi < optimized.length; oi++) {
+      // v1.039: в длинной волне (duration > 120) перед каждым шагом проверяем,
+      // не пора ли короткое (часовое) окно: с учётом дороги приедем к его началу
+      // (или оно открыто), либо его дедлайн горит (<= 75 мин). Прерываем длинную
+      // волну, отрабатываем короткую и продолжаем остаток с новой позиции
+      if (srcWave && srcWave.t.duration > 120) {
+        const urgentShort = waveQueues.find((q) =>
+          q !== srcWave &&
+          q.t.duration <= 120 &&
+          (q.stops.length > 0 || q.bridged.length > 0) &&
+          (simTime + travelTimeToWaveMin(q) >= q.t.start - 10 || q.t.end - simTime <= 75)
+        );
+        if (urgentShort) {
+          // остаток длинной волны (включая текущую точку) — обратно в очередь
+          srcWave.stops.push(...optimized.slice(oi));
+          // сразу отрабатываем короткое окно целиком
+          appendPoolOptimized(
+            [...urgentShort.bridged.splice(0), ...urgentShort.stops.splice(0)],
+            null,
+            urgentShort
+          );
+          // продолжаем оставшиеся точки длинной волны: цепочка перестроится
+          // от фактической текущей позиции
+          appendPoolOptimized(srcWave.stops.splice(0), endAnchor, srcWave);
+          return;
+        }
+      }
+      // v1.035: передаём остаток цепочки — подхваты «весь день» проверяют зелёную
+      // зону по всем ещё не обслуженным точкам текущей волны
+      advanceClockAndAbsorb(optimized[oi], optimized.slice(oi + 1));
     }
   };
 
@@ -1050,7 +1187,14 @@ function computeRecommendedOrder(
   // 2) Even for short upcoming/current windows (e.g. 12:00-13:00), we don't need to arrive at the very start (12:00);
   //    if we can pick up a nearby open stop along the way and still finish the short window >= 15 min before its deadline, do it!
   while (waveQueues.some((q) => q.stops.length > 0 || q.bridged.length > 0)) {
-    const activeIdx = waveQueues.findIndex((q) => q.stops.length > 0 || q.bridged.length > 0);
+    // v1.034: среди непустых волн сначала берём те, что уже открыты к текущему времени
+    // моделирования (q.t.start <= simTime + 15), по самому раннему дедлайну (волны и так
+    // отсортированы по t.end, поэтому первый подходящий — и есть самый ранний дедлайн).
+    // Волна из будущего — только когда во всех уже открытых волнах не осталось ни одной
+    // точки: соседние открытые заказы не бросаем ради будущих вечерних слотов
+    const waveHasWork = (q) => q.stops.length > 0 || q.bridged.length > 0;
+    let activeIdx = waveQueues.findIndex((q) => waveHasWork(q) && q.t.start <= simTime + 15);
+    if (activeIdx === -1) activeIdx = waveQueues.findIndex(waveHasWork);
     const nextWave = waveQueues[activeIdx];
 
     // Estimate total service + drive time needed to complete nextWave
@@ -1104,12 +1248,22 @@ function computeRecommendedOrder(
       }
 
       // Take the stop if nextWave hasn't opened yet, OR if cand is closer (on the way) and still leaves >= 15 min buffer before nextWave.t.end
+      // v1.034: жёсткий запрет срыва дедлайна при досрочном подхвате: после заезда на cand
+      // все оставшиеся точки текущей волны должны закрыться до её дедлайна без опозданий.
+      // Дедлайн учитывает и собственные окна мостовых точек — они могут быть раньше волны
+      const nextWaveDeadline = nextWaveAllStops.length
+        ? Math.min(
+            nextWave.t.end,
+            ...nextWaveAllStops.map((s) => parseIntervalMinutes(s.primaryInterval).end)
+          )
+        : nextWave.t.end;
+      const deadlineSafe = nextFinishEst <= nextWaveDeadline - 15;
       if (
-        nextWave.t.start > simTime + 20 ||
-        (bestDist <= minDistCurrentToNext && nextFinishEst <= nextWave.t.end - 15)
+        (nextWave.t.start > simTime + 20 && deadlineSafe) ||
+        (bestDist <= minDistCurrentToNext && deadlineSafe)
       ) {
         openWave.stops.splice(bestIdx, 1);
-        advanceClockAndAbsorb(cand);
+        advanceClockAndAbsorb(cand, [...nextWave.bridged, ...nextWave.stops]);
         continue;
       }
     } else if (nextWave.t.start > simTime + 20) {
@@ -1130,7 +1284,7 @@ function computeRecommendedOrder(
           }
         }
         const chosen = ew.stops.splice(bestIdx, 1)[0];
-        advanceClockAndAbsorb(chosen);
+        advanceClockAndAbsorb(chosen, [...ew.stops]);
         continue;
       }
     }
@@ -1141,7 +1295,7 @@ function computeRecommendedOrder(
 
     if (nextWave.bridged.length > 0) {
       const bridged = nextWave.bridged.splice(0);
-      appendPoolOptimized(bridged, null);
+      appendPoolOptimized(bridged, null, nextWave);
       const partnerPool = [];
       const restPool = [];
       for (const ws of nextWave.stops) {
@@ -1152,11 +1306,11 @@ function computeRecommendedOrder(
         }
       }
       nextWave.stops = [];
-      appendPoolOptimized(partnerPool, restPool.length === 0 && isFinalWave ? wh : null);
-      appendPoolOptimized(restPool, isFinalWave ? wh : null);
+      appendPoolOptimized(partnerPool, restPool.length === 0 && isFinalWave ? wh : null, nextWave);
+      appendPoolOptimized(restPool, isFinalWave ? wh : null, nextWave);
     } else {
       const pool = nextWave.stops.splice(0);
-      appendPoolOptimized(pool, isFinalWave ? wh : null);
+      appendPoolOptimized(pool, isFinalWave ? wh : null, nextWave);
     }
   }
 

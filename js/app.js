@@ -182,7 +182,7 @@ const state = {
   showPvz: loadPvzVisible(), // тумблер слоя ПВЗ (по умолчанию включён)
   smartGps: loadSmartGpsEnabled(), // умная подсказка GPS — выключена по умолчанию (BETA)
   gpsHiddenStops: loadGpsHiddenStops(), // скрытые подсказки GPS — на текущую сессию/маршрут
-  pvzPoints: [], // справочный слой ПВЗ / GDP (Пермь)
+  pvzPoints: [], // справочный слой ПВЗ (Пермь)
   cancelledOrders: new Set(),
   geocodeAbort: null
 };
@@ -2105,7 +2105,7 @@ function renderAnalytics() {
         }
       </h3>
       <p style="font-size:12px;color:#64748b;margin-bottom:8px;">
-        Заказы на адрес пункта выдачи (GDP) без квартиры — клиент мог ошибиться с доставкой. Если в адресе есть квартира, это жилец дома, а не ошибка.
+        Заказы на адрес пункта выдачи без квартиры — клиент мог ошибиться с доставкой. Если в адресе есть квартира, это жилец дома, а не ошибка.
       </p>
       ${pvzHtml}
     </div>
@@ -2328,7 +2328,7 @@ function renderSettings() {
       <h3><span>${ic('eye')} Слои карты</span></h3>
       <label class="checkbox-row">
         <input id="chkShowPvz" type="checkbox" ${state.showPvz ? 'checked' : ''} />
-        <span>Показывать ПВЗ / GDP на карте</span>
+        <span>Показывать ПВЗ на карте</span>
       </label>
       <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
         17 точек самовывоза Lamoda по Перми + авто-детектор заказов, оформленных на адрес ПВЗ.
@@ -2351,7 +2351,7 @@ function renderSettings() {
       <a href="${TELEMOST_URL}" target="_blank" rel="noopener" class="btn-telemost">
         ${ic('video')} Перейти в Яндекс Телемост
       </a>
-      <a href="https://max.ru" target="_blank" rel="noopener noreferrer" class="btn-telemost btn-max">
+      <a href="https://max.ru/channel_laRoute" target="_blank" rel="noopener noreferrer" class="btn-telemost btn-max">
         ${ic('chat')} Перейти в мессенджер MAX
       </a>
     </div>
@@ -2488,7 +2488,6 @@ function setBarAway(away) {
   const strip = document.getElementById('summaryStrip');
   if (away) {
     if (bar.classList.contains('tab-away')) return;
-    if (bar.classList.contains('open')) bar.dataset.wasOpen = '1';
     bar.classList.remove('open');
     bar.style.marginTop = `${-(strip.offsetHeight + 8)}px`;
     bar.classList.add('tab-away');
@@ -2496,8 +2495,6 @@ function setBarAway(away) {
     if (!bar.classList.contains('tab-away')) return;
     bar.classList.remove('tab-away');
     bar.style.marginTop = '';
-    if (bar.dataset.wasOpen) bar.classList.add('open');
-    delete bar.dataset.wasOpen;
   }
 }
 
@@ -2509,7 +2506,18 @@ function switchTab(tab) {
   els.viewAnalytics.classList.toggle('hidden', tab !== 'analytics');
   els.viewSettings?.classList.toggle('hidden', tab !== 'settings');
 
-  setBarAway(tab !== 'map');
+  // v1.033: шторку светофора при смене вкладки сворачиваем мгновенно (без 0.34s анимации) —
+  // при возврате на «Карту» высота бара не меняется, скачка карты нет
+  const cbar = els.controlsBar;
+  if (cbar && cbar.classList.contains('open')) {
+    cbar.classList.add('no-anim');
+    cbar.classList.remove('open');
+    requestAnimationFrame(() => requestAnimationFrame(() => cbar.classList.remove('no-anim')));
+  }
+  // v1.033: бар остаётся на «Карте» и «Маршруте» — единый слот шапки (Сводка ↔ Поиск),
+  // геометрия шапки и капсул не меняется ни на один пиксель
+  setBarAway(tab !== 'map' && tab !== 'list');
+  cbar?.classList.toggle('slot-search-on', tab === 'list');
 
   // капсулы интервалов — только на «Карта» и «Маршрут»; на «Районах» и «Настройках»
   // плавно уезжают под шапку, --filter-h обнуляется и контент поднимается без скачка
@@ -2532,6 +2540,16 @@ function switchTab(tab) {
     renderAnalytics();
   }
 }
+
+// v1.033-fix: кнопка очистки поиска в слоте шапки
+const slotSearchClear = document.getElementById('slotSearchClear');
+slotSearchClear?.addEventListener('click', () => {
+  const input = document.getElementById('searchInput');
+  if (!input) return;
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+});
 
 // Event Listeners
 els.pdfInput.addEventListener('change', async (e) => {
@@ -2700,20 +2718,14 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.032',
+  version: 'v 1.039',
   changes: [
-    '<strong>✨ Единый порядок кнопок в карточках заказов</strong> — убрана лишняя кнопка «Указать место», главное действие «Доставить» закреплено внизу карточки, ниже — ровная сетка: Навигатор · СМС · На карте.',
+    '<strong>🧠 Переработан алгоритм построения очереди маршрута</strong> — добавлена адаптивная логика под плотный центр и разбросанные районы: часовые окна перехватываются вовремя, соседние открытые заказы не бросаются, а заказы «весь день» (9–21) подхватываются по пути при зелёном запасе времени.',
+    '<strong>📱 Исправлена высота нижней панели на iPhone</strong> — в браузере больше нет лишнего «подвала» под панелью, в установленном приложении она аккуратно встаёт над индикатором «Домой».',
+    '<strong>✨ Поиск переехал в шапку вкладки «Маршрут»</strong> — строка встала в слот «Сводки» с кнопкой очистки, и карта больше не подёргивается при переключении «Карта» ↔ «Маршрут».',
+    '<strong>📱 Обновлена ссылка на канал команды в MAX</strong> — актуальный адрес в Настройках, в карточке «Каналы команды и новости».',
     '<strong>🧪 Умная подсказка доставки по GPS</strong> — BETA, включается в Настройках: приложение подскажет закрыть точку, когда вы подъехали к адресу или вернулись в приложение.',
-    '<strong>✨ Выровнены иконки в гайде, добавлен возврат по кнопке «Назад» и ссылка на канал в MAX</strong> — легенда «Как читать маркеры» встала по единой сетке, системная кнопка «Назад» больше не сворачивает приложение сразу, а во вкладке «Настройки» появилась кнопка «Перейти в мессенджер MAX».',
-    '<strong>📍 ПВЗ/GDP на карте + детектор ошибочных заказов</strong> — 17 точек самовывоза Lamoda по Перми видны отдельным справочным слоем (тумблер в Настройках); заказы, оформленные на адрес ПВЗ, помечаются предупреждением ⚠️ прямо в списке маршрута.',
-    '<strong>📦 Заказы на адрес ПВЗ — во вкладке «Районы»</strong> — отдельный блок со списком ошибочных заказов (№ и адрес точки) рядом с «Случайными заказами»; адреса с квартирой больше не считаются ошибкой — клиент просто живёт в доме ПВЗ. Кнопка «Скопировать логисту» формирует отдельный шаблон для ПВЗ, а при обоих типах проблем — общее сообщение из двух блоков.',
-    '<strong>🌍 Геокодер городов: Уфа, Казань и другие</strong> — адреса больше не «уезжают» в другой город или в сёла рядом: точная привязка домов по онлайн-геокодеру, офлайн-базы городов — подстраховка без сети; сёла в районах отфильтрованы, распознаётся «пр-д»; поиск на карте ищет в городе текущего маршрута. Порядок для Перми не изменился.',
-    '<strong>✨ Плавное растворение списков по краям вместо размытия</strong> — контент мягко исчезает в фон (градиент-маска), карта у краёв стала чище: маркеры под капсулами больше не мылятся.',
-    '<strong>📱 iOS: учли безопасные зоны</strong> — в установленном PWA на iPhone шапка больше не наезжает на системный статус-бар, а нижняя панель аккуратно встаёт над индикатором «Домой».',
-    '<strong>✨ Капсулы интервалов прячутся на «Районах» и «Настройках»</strong> — плавно заезжают под шапку, контент вкладок поднимается без скачков.',
-    '<strong>✨ Эффект матового стекла на фильтрах и кнопках поверх карты</strong> — капсулы, «Маршрут» и зум стали полупрозрачными с мягкой тенью; сама карта не размывается.',
-    '<strong>✨ Плавное выезжание шторки сводки со светофорами</strong> — мягкая пружинистая анимация вместо резкого скачка: контент сдвигается с эффектом глубины, стрелка крутится плавнее.',
-    '<strong>✨ Кнопка «Что нового» переехала на главный экран</strong> — текстовая капсула с бейджем версии (после загрузки маршрута шапка стала чище); рекомендации «Районов» всегда пересчитываются от актуального маршрута при открытии вкладки, без какого-либо кэша.'
+    '<strong>📱 Полноценная кнопка «Назад» на Android</strong> — системная кнопка закрывает справку и «Что нового», ведёт со второстепенных вкладок на «Карту», а со «Карты» — на стартовый экран (маршрут остаётся в памяти).'
   ]
 };
 
@@ -2994,7 +3006,7 @@ if (els.mapSearchInput) {
   });
 }
 
-// ---------- v1.020: справочный слой ПВЗ / GDP (Пермь) ----------
+// ---------- v1.020: справочный слой ПВЗ (Пермь) ----------
 
 function renderPvzLayer() {
   if (!pvzLayer) return;
@@ -3005,14 +3017,14 @@ function renderPvzLayer() {
   for (const p of state.pvzPoints) {
     const icon = L.divIcon({
       className: '',
-      html: `<div class="pvz-pin" title="ПВЗ / GDP">${ic('box')}</div>`,
+      html: `<div class="pvz-pin" title="ПВЗ">${ic('box')}</div>`,
       iconSize: [22, 22],
       iconAnchor: [11, 11]
     });
     const marker = L.marker([p.lat, p.lon], { icon, zIndexOffset: -100 });
     marker.bindPopup(
       `<div class="popup-card pvz-popup">
-        <div class="popup-address">${ic('box')} ПВЗ / GDP${p.approx ? ' <span class="badge badge-neutral">~прибл.</span>' : ''}</div>
+        <div class="popup-address">${ic('box')} ПВЗ${p.approx ? ' <span class="badge badge-neutral">~прибл.</span>' : ''}</div>
         <div>${escapeHtml(p.address)}</div>
         <div class="stop-actions" style="margin-top:8px;">
           <button class="btn-sm" data-pvz-copy="${p.id}" type="button">${ic('copy')} Скопировать адрес</button>
