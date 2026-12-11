@@ -1022,16 +1022,16 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 3px 9px;
   border-radius: 6px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .badge-eta {
   font-size: 13.5px;
   font-weight: 800;
-  padding: 3px 8px;
+  padding: 3px 9px;
   letter-spacing: 0.01em;
 }
 
@@ -1057,13 +1057,14 @@ html, body {
 }
 
 .order-client {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .order-comment {
   margin-top: 4px;
-  font-size: 12px;
-  color: #475569;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #1e293b;
   background: #f8fafc;
   padding: 5px 8px;
   border-radius: 6px;
@@ -2596,8 +2597,8 @@ html, body {
 }
 
 .badge {
-  font-size: 11px;
-  padding: 2px 8px;
+  font-size: 13px;
+  padding: 3px 9px;
   border-radius: 7px;
   font-weight: 600;
 }
@@ -2610,7 +2611,8 @@ html, body {
 }
 
 .order-client {
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .stop-actions {
@@ -2630,6 +2632,12 @@ html, body {
 .btn-sm.btn-sms {
   background: #f0fdf4 !important;
   color: #15803d !important;
+}
+
+/* v1.040: телефон клиента в карточке — крупнее для чтения на ходу */
+.order-subcard .btn-sm[href^='tel:'] {
+  font-size: 14.5px !important;
+  font-weight: 500 !important;
 }
 
 /* v1.031: резерв высоты под нижнюю панель — компактный в браузере, полный в PWA
@@ -3195,4 +3203,110 @@ html, body {
 }
 .slot-search .slot-search-input:not(:placeholder-shown) + .slot-search-clear {
   display: inline-flex;
+}
+
+
+/* ---------- v1.040: кликабельный интервал доставки ---------- */
+.interval-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-bottom: 1px dashed currentColor;
+}
+
+.interval-chip-badge {
+  cursor: pointer;
+  border: none;
+  font-family: inherit;
+}
+
+.iv-caret {
+  font-size: 0.72em;
+  line-height: 1;
+  opacity: 0.6;
+}
+
+.interval-sheet-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+}
+
+.interval-sheet-wrap.hidden {
+  display: none;
+}
+
+.interval-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.interval-sheet {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-radius: 18px;
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.24);
+  padding: 14px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  max-height: 60dvh;
+  overflow: auto;
+}
+
+.interval-sheet-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.interval-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.interval-sheet-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #2563eb;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.interval-sheet-option.current {
+  background: #eef4ff;
+  border-color: #c7d7fe;
+}
+
+.interval-sheet-cancel {
+  margin-top: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
 }

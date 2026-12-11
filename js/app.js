@@ -3,6 +3,7 @@ import { geocodeStops, geocodeSingleAddress, setManualCoords, detectMainCity } f
 import {
   buildIntervalColorMap,
   groupOrdersIntoStops,
+  recomputeStopMetrics,
   analyzeOutliersAndRoute,
   parseIntervalMinutes,
   formatMinutesAsTime,
@@ -937,6 +938,11 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   state.orders = data.orders.filter((o) => !state.removedOrders.has(o.orderId));
   state.intervalColors = buildIntervalColorMap(state.orders);
   state.stops = groupOrdersIntoStops(state.orders);
+  // v1.040: применяем сохранённые смены интервалов для этого листа
+  if (applyIntervalOverrides(state.orders)) {
+    for (const s of state.stops) recomputeStopMetrics(s);
+    state.intervalColors = buildIntervalColorMap(state.orders);
+  }
   applyCityWarehouse(state.stops);
   if (restored?.stopsCoords?.length) {
     const coordMap = new Map(restored.stopsCoords.map((c) => [c.id, c]));
@@ -1523,9 +1529,11 @@ function buildPopupElement(stop) {
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
           <div><strong>${escapeHtml(o.client)}</strong>${
         oResched ? ' ' + ic('repeat') : ''
-      } · <span style="color:${col};font-weight:700;">${escapeHtml(
+      } · <button type="button" class="interval-chip" data-iv-order="${escapeHtml(
+        o.orderId
+      )}" style="color:${col};font-weight:700;">${escapeHtml(
         o.interval
-      )}</span></div>
+      )} <span class="iv-caret">▾</span></button></div>
           <div style="font-size:13px;color:#475569;margin-top:2px;">Заказ ${escapeHtml(o.orderId)} · ${
         o.packs?.length || 1
       } пак. · ${o.totalQty} шт · ${formatMoney(o.totalPrice)}${
@@ -1608,6 +1616,13 @@ function buildPopupElement(stop) {
       ${renderMoveSlotHtml(isPickingThis)}
     </div>
   `;
+
+  div.querySelectorAll('[data-iv-order]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openIntervalSheet(null, btn.dataset.ivOrder);
+    });
+  });
 
   const markAllBtn = div.querySelector('[data-mark-all-stop]');
   if (markAllBtn) {
@@ -1775,7 +1790,7 @@ function renderList() {
       stop.intervals.forEach((iv) => {
         const c = state.intervalColors[iv] || '#2563eb';
         badges.push(
-          `<span class="badge" style="background:${c}18;color:${c};"> ${escapeHtml(shortInterval(iv))}</span>`
+          `<button type="button" class="badge interval-chip-badge" data-iv-stop="${stop.id}" style="background:${c}18;color:${c};"> ${escapeHtml(shortInterval(iv))} <span class="iv-caret">▾</span></button>`
         );
       });
       if (stop.etaMinutes != null) {
@@ -1827,12 +1842,14 @@ function renderList() {
                 <span class="order-client">№${o.num} · ${escapeHtml(o.client)}${
               oResched ? ' ' + ic('repeat') : ''
             }</span>
-                <span style="font-size:12px;font-weight:700;">${formatMoney(o.totalPrice)} (${
+                <span style="font-size:15px;font-weight:700;white-space:nowrap;">${formatMoney(o.totalPrice)} (${
             o.totalQty
           } шт)</span>
               </div>
-              <div style="font-size:12px;color:#64748b;margin-top:2px;">
-                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · ${escapeHtml(shortInterval(o.interval))}
+              <div style="font-size:12.5px;color:#475569;margin-top:2px;">
+                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · <button type="button" class="interval-chip" data-iv-order="${escapeHtml(
+            o.orderId
+          )}" title="Сменить интервал">${escapeHtml(shortInterval(o.interval))} <span class="iv-caret">▾</span></button>
                 ${o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''}
                 ${o.deliveryAttempts > 0 ? ` · попыток: ${o.deliveryAttempts}` : ''}
               </div>
@@ -1913,6 +1930,20 @@ function renderList() {
 
   els.stopsList.querySelectorAll('[data-done-order]').forEach((btn) => {
     btn.addEventListener('click', () => toggleOrderDone(btn.dataset.doneOrder));
+  });
+
+  els.stopsList.querySelectorAll('[data-iv-stop]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openIntervalSheet(btn.dataset.ivStop, null);
+    });
+  });
+
+  els.stopsList.querySelectorAll('[data-iv-order]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openIntervalSheet(null, btn.dataset.ivOrder);
+    });
   });
 
   els.stopsList.querySelectorAll('[data-focus-stop]').forEach((btn) => {
@@ -2551,6 +2582,136 @@ slotSearchClear?.addEventListener('click', () => {
   input.focus();
 });
 
+// ---------- v1.040: смена интервала доставки по клику ----------
+const IV_OVERRIDES_KEY = 'routemap_interval_overrides_v1';
+let ivSheetTarget = null; // { stopId, orderId }
+
+function loadIntervalOverrides() {
+  try {
+    return JSON.parse(localStorage.getItem(IV_OVERRIDES_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveIntervalOverrides() {
+  if (state.isDemoRoute || !state.orders.length) return;
+  const routeKey = getRouteProgressKey(state.meta);
+  const all = loadIntervalOverrides();
+  const map = {};
+  for (const o of state.orders) map[o.orderId] = o.interval;
+  all[routeKey] = map;
+  try {
+    localStorage.setItem(IV_OVERRIDES_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function applyIntervalOverrides(orders) {
+  const routeKey = getRouteProgressKey(state.meta);
+  const map = loadIntervalOverrides()[routeKey];
+  if (!map) return false;
+  let changed = false;
+  for (const o of orders) {
+    const iv = map[o.orderId];
+    if (iv && iv !== o.interval) {
+      o.interval = iv;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// Уникальные интервалы текущей смены без часовых (duration <= 60)
+function eligibleIntervalsOfShift() {
+  const set = new Set();
+  for (const o of state.orders) {
+    if (o.interval) set.add(o.interval);
+  }
+  return [...set]
+    .filter((iv) => parseIntervalMinutes(iv).duration > 60)
+    .sort((a, b) => {
+      const pa = parseIntervalMinutes(a);
+      const pb = parseIntervalMinutes(b);
+      return pa.start - pb.start || pa.end - pb.end;
+    });
+}
+
+function ensureIntervalSheet() {
+  let wrap = document.getElementById('intervalSheetWrap');
+  if (wrap) return wrap;
+  wrap = document.createElement('div');
+  wrap.id = 'intervalSheetWrap';
+  wrap.className = 'interval-sheet-wrap hidden';
+  wrap.innerHTML = `
+    <div class="interval-sheet-backdrop"></div>
+    <div class="interval-sheet" role="dialog" aria-label="Выбор интервала доставки">
+      <div class="interval-sheet-title">Выберите интервал доставки</div>
+      <div class="interval-sheet-list"></div>
+      <button type="button" class="interval-sheet-cancel">Отмена</button>
+    </div>
+  `;
+  wrap.querySelector('.interval-sheet-backdrop').addEventListener('click', closeIntervalSheet);
+  wrap.querySelector('.interval-sheet-cancel').addEventListener('click', closeIntervalSheet);
+  document.body.appendChild(wrap);
+  return wrap;
+}
+
+function openIntervalSheet(stopId, orderId) {
+  const options = eligibleIntervalsOfShift();
+  const stop = stopId ? state.stops.find((s) => s.id === stopId) : null;
+  const order = orderId ? state.orders.find((o) => o.orderId === orderId) : null;
+  if ((!stop && !order) || options.length === 0) return;
+  // Если выбирать не из чего (доступен только текущий) — не открываем
+  const currentSet = new Set(order ? [order.interval] : stop ? stop.intervals : []);
+  if (options.length === 1 && currentSet.has(options[0])) return;
+  ivSheetTarget = { stopId: stop ? stop.id : null, orderId: order ? order.orderId : null };
+  const wrap = ensureIntervalSheet();
+  const list = wrap.querySelector('.interval-sheet-list');
+  list.innerHTML = options
+    .map((iv) => {
+      const isCurrent = currentSet.has(iv);
+      const col = state.intervalColors[iv] || '#2563eb';
+      return `<button type="button" class="interval-sheet-option ${isCurrent ? 'current' : ''}" data-iv-pick="${escapeHtml(iv)}" style="border-left-color:${col};">${ic(isCurrent ? 'check' : 'clock')} ${escapeHtml(iv)}${isCurrent ? ' · текущий' : ''}</button>`;
+    })
+    .join('');
+  list.querySelectorAll('[data-iv-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyIntervalChoice(btn.dataset.ivPick);
+    });
+  });
+  wrap.classList.remove('hidden');
+}
+
+function applyIntervalChoice(newInterval) {
+  if (!ivSheetTarget) return;
+  const stop = ivSheetTarget.stopId ? state.stops.find((s) => s.id === ivSheetTarget.stopId) : null;
+  const order = ivSheetTarget.orderId
+    ? state.orders.find((o) => o.orderId === ivSheetTarget.orderId)
+    : null;
+  closeIntervalSheet();
+  const targets = order
+    ? state.orders.filter((o) => o.orderId === order.orderId)
+    : stop
+    ? stop.orders.slice()
+    : [];
+  if (!targets.length) return;
+  const targetStop = stop || state.stops.find((s) => s.orders.some((x) => x.orderId === order.orderId));
+  for (const o of targets) o.interval = newInterval;
+  if (targetStop) recomputeStopMetrics(targetStop);
+  state.intervalColors = buildIntervalColorMap(state.orders);
+  saveIntervalOverrides();
+  recalculateAnalysis();
+  renderAll();
+}
+
+function closeIntervalSheet() {
+  const wrap = document.getElementById('intervalSheetWrap');
+  if (wrap) wrap.classList.add('hidden');
+  ivSheetTarget = null;
+}
+
 // Event Listeners
 els.pdfInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
@@ -2718,8 +2879,10 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.039',
+  version: 'v 1.040',
   changes: [
+    '<strong>⏱️ Смена интервала доставки по клику прямо в карточке на карте и в списке маршрута</strong> (из интервалов смены, кроме часовых)',
+    '<strong>✨ Укрупнены шрифты, бейджи и комментарии в карточках заказов</strong> — для лучшей читаемости на ходу',
     '<strong>🧠 Переработан алгоритм построения очереди маршрута</strong> — добавлена адаптивная логика под плотный центр и разбросанные районы: часовые окна перехватываются вовремя, соседние открытые заказы не бросаются, а заказы «весь день» (9–21) подхватываются по пути при зелёном запасе времени.',
     '<strong>📱 Исправлена высота нижней панели на iPhone</strong> — в браузере больше нет лишнего «подвала» под панелью, в установленном приложении она аккуратно встаёт над индикатором «Домой».',
     '<strong>✨ Поиск переехал в шапку вкладки «Маршрут»</strong> — строка встала в слот «Сводки» с кнопкой очистки, и карта больше не подёргивается при переключении «Карта» ↔ «Маршрут».',
