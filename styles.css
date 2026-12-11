@@ -3291,3 +3291,89 @@ html, body {
   font-weight: 600;
   cursor: pointer;
 }
+
+
+/* ---------- v1.040: тумблеры настроек ---------- */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.setting-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.toggle-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toggle-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background 0.2s ease;
+}
+
+.toggle-slider {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transition: transform 0.2s ease;
+}
+
+.toggle-input:checked + .toggle-switch {
+  background: #2563eb;
+}
+
+.toggle-input:checked + .toggle-switch .toggle-slider {
+  transform: translateX(20px);
+}
+
+
+/* ---------- v1.041: магнитный фокус у подъезда ---------- */
+.stop-card.is-magnetic {
+  border: 1.5px solid #2563eb;
+  border-left: 4px solid #2563eb;
+  box-shadow: 0 2px 12px rgba(37, 99, 235, 0.18);
+}
+
+.stop-card.is-magnetic .btn-deliver-all,
+.stop-card.is-magnetic .btn-mark-done {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border: none !important;
+}
+
+@keyframes magneticPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 14px rgba(37, 99, 235, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+  }
+}
+
+.custom-pin.is-magnetic {
+  animation: magneticPulse 1.8s ease-out infinite;
+}

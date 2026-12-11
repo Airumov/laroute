@@ -70,6 +70,15 @@ const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
 const PVZ_STORAGE_KEY = 'routemap_pvz_visible_v1';
 const SMART_GPS_STORAGE_KEY = 'routemap_smart_gps_v1';
 const SMART_GPS_HIDDEN_KEY = 'routemap_gps_hidden_v1';
+const MAGNETIC_STORAGE_KEY = 'routemap_magnetic_focus_v1';
+
+function loadMagneticFocusEnabled() {
+  try {
+    return localStorage.getItem(MAGNETIC_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 const TELEMOST_URL = 'https://telemost.360.yandex.ru/join#e764e875-871e-4332-8ed4-59fa686af5e1';
 const DEFAULT_WAREHOUSE = {
   address: 'Пермь, улица Чкалова, 7к',
@@ -182,11 +191,24 @@ const state = {
   removedOrders: loadRemovedOrders(),
   showPvz: loadPvzVisible(), // тумблер слоя ПВЗ (по умолчанию включён)
   smartGps: loadSmartGpsEnabled(), // умная подсказка GPS — выключена по умолчанию (BETA)
+  magneticFocus: loadMagneticFocusEnabled(), // магнитный фокус у подъезда — выключен по умолчанию (BETA)
+  magneticTarget: null, // ближайшая активная точка в радиусе 50 м: { id, distanceM }
   gpsHiddenStops: loadGpsHiddenStops(), // скрытые подсказки GPS — на текущую сессию/маршрут
   pvzPoints: [], // справочный слой ПВЗ (Пермь)
   cancelledOrders: new Set(),
   geocodeAbort: null
 };
+
+// v1.041-fix: GPS-опции взаимоисключающие — если после старого обновления включены обе,
+// оставляем всплывающую подсказку GPS, магнитный фокус выключаем
+if (state.smartGps && state.magneticFocus) {
+  state.magneticFocus = false;
+  try {
+    localStorage.setItem(MAGNETIC_STORAGE_KEY, '0');
+  } catch {
+    // ignore
+  }
+}
 
 // DOM Elements
 const els = {
@@ -923,6 +945,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   state.osrmLoading = false;
   state.pickingStopId = null;
   state.gpsHiddenStops = new Set();
+  state.magneticTarget = null;
   try {
     sessionStorage.removeItem(SMART_GPS_HIDDEN_KEY);
   } catch {
@@ -1076,6 +1099,7 @@ function renderAll() {
   renderStatsAndFilters();
   renderMap();
   renderList();
+  maybeMagneticAutoScroll();
   renderAnalytics();
   renderSettings();
 }
@@ -1430,6 +1454,8 @@ function renderMap() {
           isMultiOrder ? 'is-multi-order' : ''
         } ${stop.isOutlier ? 'is-outlier' : ''} ${
           stop.hasReschedulePhone && state.workMode === 'planning' ? 'is-reschedule' : ''
+        } ${
+          state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
         } ${
           done ? 'is-done' : ''
         } ${cancelled ? 'is-cancelled' : ''}" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
@@ -1867,7 +1893,9 @@ function renderList() {
         .join('');
 
       return `
-        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''}" data-stop-id="${stop.id}">
+        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''} ${
+            state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
+          }" data-stop-id="${stop.id}">
           <div class="stop-header">
             <div class="stop-title-wrap">
               <span class="stop-num" style="background:${done ? '#16a34a' : cancelled ? '#94a3b8' : color};">${
@@ -1878,6 +1906,10 @@ function renderList() {
                 <div class="stop-badges">${
         isLoadingMode && !done
           ? `<span class="badge badge-neutral">Погрузка №${idx + 1} · Доставка №${stop.recommendedIndex}</span>`
+          : ''
+      }${
+        state.magneticTarget && state.magneticTarget.id === stop.id
+          ? `<span class="badge" style="background:#2563eb18;color:#2563eb;">📍 Вы здесь · ~${state.magneticTarget.distanceM} м</span>`
           : ''
       }${badges.join('')}</div>
               </div>
@@ -2304,10 +2336,7 @@ function renderSettings() {
             : ''
         }
       </div>
-      <label class="checkbox-row">
-        <input id="chkReturnWarehouse" type="checkbox" ${state.returnToWarehouse ? 'checked' : ''} />
-        <span>Учитывать возврат на склад в конце смены</span>
-      </label>
+      <label class="checkbox-row setting-row" for="chkReturnWarehouse"><span class="setting-row-text"><span>Учитывать возврат на склад в конце смены</span></span><input class="toggle-input" id="chkReturnWarehouse" type="checkbox" ${state.returnToWarehouse ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
       <div class="slider-row" style="margin-bottom:8px;">
         <label style="font-size:12px;">
           Выезд:
@@ -2339,10 +2368,7 @@ function renderSettings() {
 
     <div class="panel-card">
       <h3><span>${ic('eye')} Слои карты</span></h3>
-      <label class="checkbox-row">
-        <input id="chkShowPvz" type="checkbox" ${state.showPvz ? 'checked' : ''} />
-        <span>Показывать ПВЗ на карте</span>
-      </label>
+      <label class="checkbox-row setting-row" for="chkShowPvz"><span class="setting-row-text"><span>Показывать ПВЗ на карте</span></span><input class="toggle-input" id="chkShowPvz" type="checkbox" ${state.showPvz ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
       <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
         17 точек самовывоза Lamoda по Перми + авто-детектор заказов, оформленных на адрес ПВЗ.
       </p>
@@ -2350,12 +2376,14 @@ function renderSettings() {
 
     <div class="panel-card">
       <h3><span>${ic('pin')} Умные подсказки</span></h3>
-      <label class="checkbox-row">
-        <input id="chkSmartGps" type="checkbox" ${state.smartGps ? 'checked' : ''} />
-        <span>Умная подсказка доставки по GPS <span class="beta-badge">BETA</span></span>
-      </label>
+      <label class="checkbox-row setting-row" for="chkSmartGps"><span class="setting-row-text"><span>Умная подсказка доставки по GPS <span class="beta-badge">BETA</span></span></span><input class="toggle-input" id="chkSmartGps" type="checkbox" ${state.smartGps ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
       <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
         Подсказывает закрытие точки при подъезде к адресу или при возврате в приложение. Пока выключено — геолокация не запрашивается и подсказки не показываются.
+      </p>
+      <label class="checkbox-row setting-row" for="chkMagneticFocus">
+        <span class="setting-row-text"><span>Магнитный фокус у подъезда <span class="beta-badge">BETA</span></span></span><input class="toggle-input" id="chkMagneticFocus" type="checkbox" ${state.magneticFocus ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        Тихий режим вместо всплывающего окна: в радиусе 50 м от точки подсвечивает заказ в списке и на карте.
       </p>
     </div>
 
@@ -2431,7 +2459,13 @@ function renderSettings() {
     chkReturn.addEventListener('change', (e) => {
       state.returnToWarehouse = e.target.checked;
       recalculateAnalysis();
-      renderAll();
+      // v1.041-fix: настройки не перерисовываем — иначе DOM тумблера пересоздаётся
+      // и CSS-анимация кружка обрывается (рывок вместо transition 0.2s)
+      renderStatsAndFilters();
+      renderMap();
+      renderList();
+      maybeMagneticAutoScroll();
+      renderAnalytics();
       saveDailySession();
     });
   }
@@ -2459,9 +2493,46 @@ function renderSettings() {
         // ignore
       }
       if (state.smartGps) {
+        // v1.041-fix: опции взаимоисключающие — глушим магнитный фокус
+        state.magneticFocus = false;
+        try {
+          localStorage.setItem(MAGNETIC_STORAGE_KEY, '0');
+        } catch {
+          // ignore
+        }
+        const mf = document.getElementById('chkMagneticFocus');
+        if (mf) mf.checked = false;
+        setMagneticTarget(null);
         scheduleSmartGpsCheck(true);
       } else {
         smartGpsHide();
+      }
+    });
+  }
+
+  const chkMagneticFocus = document.getElementById('chkMagneticFocus');
+  if (chkMagneticFocus) {
+    chkMagneticFocus.addEventListener('change', (e) => {
+      state.magneticFocus = e.target.checked;
+      try {
+        localStorage.setItem(MAGNETIC_STORAGE_KEY, state.magneticFocus ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (state.magneticFocus) {
+        // v1.041-fix: опции взаимоисключающие — глушим всплывающую подсказку GPS
+        state.smartGps = false;
+        try {
+          localStorage.setItem(SMART_GPS_STORAGE_KEY, '0');
+        } catch {
+          // ignore
+        }
+        const sg = document.getElementById('chkSmartGps');
+        if (sg) sg.checked = false;
+        smartGpsHide();
+        scheduleMagneticCheck(true);
+      } else {
+        setMagneticTarget(null);
       }
     });
   }
@@ -2513,6 +2584,8 @@ function setBarAway(away) {
 
 function switchTab(tab) {
   state.activeTab = tab;
+  scheduleMagneticCheck(false);
+  if (tab === 'list') armMagneticAutoScroll();
   navSyncView(`route:${tab}`);
   els.viewMap.classList.toggle('hidden', tab !== 'map');
   els.viewList.classList.toggle('hidden', tab !== 'list');
@@ -2861,8 +2934,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.040',
+  version: 'v 1.041',
   changes: [
+    '<strong>🧲 Магнитный фокус у подъезда (BETA)</strong> — подсветка ближайшего заказа в радиусе 50 м в списке и на карте без уведомлений; переключатели в настройках стали классическими тумблерами',
     '<strong>⏱️ Смена интервала доставки по клику прямо в карточке на карте и в списке маршрута</strong> (из интервалов смены, кроме часовых)',
     '<strong>✨ Укрупнены шрифты, бейджи и комментарии в карточках заказов</strong> — для лучшей читаемости на ходу',
     '<strong>🧠 Переработан алгоритм построения очереди маршрута</strong> — добавлена адаптивная логика под плотный центр и разбросанные районы: часовые окна перехватываются вовремя, соседние открытые заказы не бросаются, а заказы «весь день» (9–21) подхватываются по пути при зелёном запасе времени.',
@@ -3402,8 +3476,101 @@ function renderSmartGpsHint(target, prevGroup) {
   el.classList.add('visible');
 }
 
+// ---------- v1.041: магнитный фокус у подъезда (без уведомлений) ----------
+const MAGNETIC_RADIUS_M = 50;
+const MAGNETIC_ACCURACY_MAX_M = 60;
+const MAGNETIC_THROTTLE_MS = 10000;
+let magneticLastCheckAt = 0;
+let magneticChecking = false;
+let magneticAutoScrollArmed = false;
+
+function scheduleMagneticCheck(force = false) {
+  if (!state.magneticFocus) {
+    setMagneticTarget(null);
+    return;
+  }
+  if (!state.stops.length) {
+    setMagneticTarget(null);
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - magneticLastCheckAt < MAGNETIC_THROTTLE_MS) return;
+  magneticLastCheckAt = now;
+  if (!navigator.geolocation || magneticChecking) return;
+  magneticChecking = true;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      magneticChecking = false;
+      if (pos && pos.coords) updateMagneticTarget(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+    },
+    () => {
+      magneticChecking = false;
+    },
+    { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
+  );
+}
+
+function updateMagneticTarget(lat, lng, accuracy) {
+  if (!state.magneticFocus) return;
+  if (accuracy != null && accuracy > MAGNETIC_ACCURACY_MAX_M) return;
+  const active = state.stops.filter(
+    (s) => s.lat != null && s.lng != null && !isStopDone(s) && !isStopCancelled(s)
+  );
+  let best = null;
+  for (const s of active) {
+    const d = haversineMeters(lat, lng, s.lat, s.lng);
+    if (d <= MAGNETIC_RADIUS_M && (!best || d < best.d)) best = { id: s.id, d };
+  }
+  setMagneticTarget(best ? { id: best.id, distanceM: Math.round(best.d) } : null);
+}
+
+function setMagneticTarget(target) {
+  const prevId = state.magneticTarget ? state.magneticTarget.id : null;
+  const nextId = target ? target.id : null;
+  state.magneticTarget = target;
+  if (prevId === nextId) return;
+  const listEl = els.stopsList;
+  const keepScroll = state.activeTab === 'list' && listEl ? listEl.scrollTop : null;
+  renderAll();
+  if (keepScroll != null) listEl.scrollTop = keepScroll;
+  if (nextId && state.activeTab === 'map') maybeMagneticFlyTo();
+}
+
+function armMagneticAutoScroll() {
+  magneticAutoScrollArmed = true;
+}
+
+function maybeMagneticAutoScroll() {
+  if (!magneticAutoScrollArmed || !state.magneticTarget || state.activeTab !== 'list') return;
+  const card = els.stopsList.querySelector(`[data-stop-id="${state.magneticTarget.id}"]`);
+  if (!card) return;
+  magneticAutoScrollArmed = false;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function maybeMagneticFlyTo() {
+  if (!state.magneticFocus || !state.magneticTarget || !map) return;
+  const stop = state.stops.find((s) => s.id === state.magneticTarget.id);
+  if (!stop || stop.lat == null || stop.lng == null) return;
+  const targetZoom = Math.max(map.getZoom(), 16);
+  map.flyTo([stop.lat, stop.lng], targetZoom, { animate: true, duration: 0.6 });
+}
+
+function onMagneticEntryFocus() {
+  armMagneticAutoScroll();
+  scheduleMagneticCheck(false);
+  if (state.activeTab === 'map' && state.magneticTarget) maybeMagneticFlyTo();
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') scheduleSmartGpsCheck();
+  if (document.visibilityState === 'visible') {
+    scheduleSmartGpsCheck();
+    onMagneticEntryFocus();
+  }
+});
+
+window.addEventListener('focus', () => {
+  onMagneticEntryFocus();
 });
 
 loadPvzPoints();

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v1040b';
+const CACHE_NAME = 'routemap-pwa-v1041b';
 const ASSETS = [
   './',
   './index.html',
