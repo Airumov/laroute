@@ -1007,7 +1007,7 @@ html, body {
 
 .stop-address {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -1057,14 +1057,15 @@ html, body {
 }
 
 .order-client {
-  font-weight: 700;
+  font-weight: 600;
+  color: #1e293b;
 }
 
 .order-comment {
   margin-top: 4px;
   font-size: 13.5px;
-  font-weight: 500;
-  color: #1e293b;
+  font-weight: 400;
+  color: #475569;
   background: #f8fafc;
   padding: 5px 8px;
   border-radius: 6px;
@@ -2588,7 +2589,7 @@ html, body {
 }
 
 .stop-address {
-  font-size: 14.5px;
+  font-size: 14px;
   letter-spacing: -0.2px;
 }
 
@@ -2611,8 +2612,9 @@ html, body {
 }
 
 .order-client {
-  font-size: 15px;
-  font-weight: 700;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #1e293b;
 }
 
 .stop-actions {
@@ -2634,9 +2636,9 @@ html, body {
   color: #15803d !important;
 }
 
-/* v1.040: телефон клиента в карточке — крупнее для чтения на ходу */
+/* v1.040: телефон клиента в карточке — спокойный второстепенный размер */
 .order-subcard .btn-sm[href^='tel:'] {
-  font-size: 14.5px !important;
+  font-size: 13.5px !important;
   font-weight: 500 !important;
 }
 
@@ -3207,31 +3209,10 @@ html, body {
 
 
 /* ---------- v1.040: кликабельный интервал доставки ---------- */
-.interval-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: none;
-  border: none;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  line-height: inherit;
-  color: inherit;
-  cursor: pointer;
-  border-bottom: 1px dashed currentColor;
-}
-
 .interval-chip-badge {
   cursor: pointer;
   border: none;
   font-family: inherit;
-}
-
-.iv-caret {
-  font-size: 0.72em;
-  line-height: 1;
-  opacity: 0.6;
 }
 
 .interval-sheet-wrap {

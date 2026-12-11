@@ -1529,11 +1529,9 @@ function buildPopupElement(stop) {
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
           <div><strong>${escapeHtml(o.client)}</strong>${
         oResched ? ' ' + ic('repeat') : ''
-      } · <button type="button" class="interval-chip" data-iv-order="${escapeHtml(
-        o.orderId
-      )}" style="color:${col};font-weight:700;">${escapeHtml(
+      } · <span style="color:${col};font-weight:700;">${escapeHtml(
         o.interval
-      )} <span class="iv-caret">▾</span></button></div>
+      )}</span></div>
           <div style="font-size:13px;color:#475569;margin-top:2px;">Заказ ${escapeHtml(o.orderId)} · ${
         o.packs?.length || 1
       } пак. · ${o.totalQty} шт · ${formatMoney(o.totalPrice)}${
@@ -1616,13 +1614,6 @@ function buildPopupElement(stop) {
       ${renderMoveSlotHtml(isPickingThis)}
     </div>
   `;
-
-  div.querySelectorAll('[data-iv-order]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openIntervalSheet(null, btn.dataset.ivOrder);
-    });
-  });
 
   const markAllBtn = div.querySelector('[data-mark-all-stop]');
   if (markAllBtn) {
@@ -1790,7 +1781,7 @@ function renderList() {
       stop.intervals.forEach((iv) => {
         const c = state.intervalColors[iv] || '#2563eb';
         badges.push(
-          `<button type="button" class="badge interval-chip-badge" data-iv-stop="${stop.id}" style="background:${c}18;color:${c};"> ${escapeHtml(shortInterval(iv))} <span class="iv-caret">▾</span></button>`
+          `<button type="button" class="badge interval-chip-badge" data-iv-stop="${stop.id}" style="background:${c}18;color:${c};"> ${escapeHtml(shortInterval(iv))}</button>`
         );
       });
       if (stop.etaMinutes != null) {
@@ -1842,14 +1833,12 @@ function renderList() {
                 <span class="order-client">№${o.num} · ${escapeHtml(o.client)}${
               oResched ? ' ' + ic('repeat') : ''
             }</span>
-                <span style="font-size:15px;font-weight:700;white-space:nowrap;">${formatMoney(o.totalPrice)} (${
+                <span style="font-size:15px;font-weight:600;white-space:nowrap;">${formatMoney(o.totalPrice)} (${
             o.totalQty
           } шт)</span>
               </div>
-              <div style="font-size:12.5px;color:#475569;margin-top:2px;">
-                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · <button type="button" class="interval-chip" data-iv-order="${escapeHtml(
-            o.orderId
-          )}" title="Сменить интервал">${escapeHtml(shortInterval(o.interval))} <span class="iv-caret">▾</span></button>
+              <div style="font-size:13px;font-weight:400;color:#64748b;margin-top:2px;">
+                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · ${escapeHtml(shortInterval(o.interval))}
                 ${o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''}
                 ${o.deliveryAttempts > 0 ? ` · попыток: ${o.deliveryAttempts}` : ''}
               </div>
@@ -1936,13 +1925,6 @@ function renderList() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       openIntervalSheet(btn.dataset.ivStop, null);
-    });
-  });
-
-  els.stopsList.querySelectorAll('[data-iv-order]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openIntervalSheet(null, btn.dataset.ivOrder);
     });
   });
 
