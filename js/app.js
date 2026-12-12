@@ -71,6 +71,7 @@ const PVZ_STORAGE_KEY = 'routemap_pvz_visible_v1';
 const SMART_GPS_STORAGE_KEY = 'routemap_smart_gps_v1';
 const SMART_GPS_HIDDEN_KEY = 'routemap_gps_hidden_v1';
 const MAGNETIC_STORAGE_KEY = 'routemap_magnetic_focus_v1';
+const SWAP_STORAGE_KEY = 'routemap_swap_detector_v1';
 function loadMagneticFocusEnabled() {
   try {
     return localStorage.getItem(MAGNETIC_STORAGE_KEY) === '1';
@@ -189,6 +190,7 @@ const state = {
   doneOrders: loadDoneOrders(),
   removedOrders: loadRemovedOrders(),
   showPvz: loadPvzVisible(), // тумблер слоя ПВЗ (по умолчанию включён)
+  swapDetector: loadSwapDetector(), // детектор риска подмен — включён по умолчанию (v1.043)
   smartGps: loadSmartGpsEnabled(), // умная подсказка GPS — выключена по умолчанию (BETA)
   magneticFocus: loadMagneticFocusEnabled(), // магнитный фокус у подъезда — выключен по умолчанию (BETA)
   magneticTarget: null, // ближайшая активная точка в радиусе 50 м: { id, distanceM }
@@ -477,6 +479,14 @@ function updateResumeButton() {
   const labelRoute = primary.meta?.route ? `${primary.meta.route} · ` : '';
   els.btnResumeRoute.textContent = `▶ Продолжить (${labelRoute}${doneList.length}/${total})`;
   els.btnResumeRoute.classList.remove('hidden');
+}
+
+function loadSwapDetector() {
+  try {
+    return localStorage.getItem(SWAP_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
 }
 
 function loadPvzVisible() {
@@ -1281,7 +1291,13 @@ function renderStatsAndFilters() {
     els.liveStatusBar.innerHTML = '';
   }
 
-  const outlierCount = state.stops.filter((s) => s.isOutlier).length;
+  const outlierStops = state.stops.filter((s) => s.isOutlier);
+  const pvzWarningStops = state.stops.filter((s) => s.pvzPoint && !isStopCancelled(s));
+  // Бейдж «Районы»: уникальные проблемные точки = случайные заказы + заказы на адрес ПВЗ
+  const districtWarnIds = new Set();
+  outlierStops.forEach((s) => districtWarnIds.add(s.id));
+  pvzWarningStops.forEach((s) => districtWarnIds.add(s.id));
+  const outlierCount = districtWarnIds.size;
 
   if (outlierCount > 0) {
     els.outlierBadge.textContent = String(outlierCount);
@@ -1503,6 +1519,143 @@ function renderMap() {
   renderPvzLayer();
 }
 
+
+// ---------- v1.043: локальный детектор риска подмен (база Перми) ----------
+const SWAP_RISK_DB = [
+  { label: 'г. Пермь', street: 'Декабристов', house: '22', apt: '35', names: [], note: 'Попытка подмены' },
+  { label: 'г. Пермь', street: 'Декабристов', house: '21', apt: '110', names: [], note: 'Подмена' },
+  { label: 'г. Пермь', street: 'Мира', house: '11', apt: '42', names: ['Роман Мелентьев', 'Евгений Эберт'], note: 'Роман Мелентьев (он же Евгений Эберт) — может подменить' },
+  { label: 'г. Пермь', street: 'Ново-Гайвинская', house: '10', apt: '', names: ['Александр Одинцов'], note: 'Александр Одинцов — подозрение на попытку подмены' },
+  { label: 'г. Пермь', street: 'Толбухина', house: '12', apt: '180', names: ['Елена М'], note: 'Елена М — подмена' },
+  { label: 'г. Пермь', street: 'Энгельса', house: '27', apt: '584', names: ['Анна Габова'], note: 'Анна Габова — подмена' },
+  { label: 'г. Пермь', street: 'Студенческая', house: '30', apt: '11', names: [], note: 'Попытка подмены' },
+  { label: 'г. Пермь', street: 'Вильвенская', house: '6', apt: '48', names: ['Аликина'], note: 'Аликина — подмена' },
+  { label: 'г. Пермь', street: 'Серебристая', house: '14', apt: '74', names: ['Алеся Андреева'], note: 'Алеся Андреева — подмена' },
+  { label: 'г. Пермь / д. Кондратово', street: 'Садовое кольцо', house: '3', apt: '70', names: [], note: 'разные имена, подмена' }
+];
+
+function normSwapText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/энегельс/g, 'энгельс')
+    .replace(/(^|[^а-яёa-z0-9])г\.?\s*пермь(?=[^а-яёa-z0-9]|$)/g, '$1')
+    .replace(/(^|[^а-яёa-z0-9])(ул|улица|д|дом|корп|кв|к)(?=[.\s])/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function swapDigitsOnly(s) {
+  return String(s || '').replace(/\D/g, '');
+}
+
+function swapNumbersIn(text) {
+  const set = new Set();
+  const cleaned = String(text || '').replace(
+    /(^|[^а-яёa-z0-9])(подъ[а-яё]*|этаж|эт[а-яё]*|подъезд)\s+\d+/g,
+    '$1'
+  );
+  let m;
+  const re = /\d+/g;
+  while ((m = re.exec(cleaned))) set.add(m[0]);
+  return set;
+}
+
+function swapEsc(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Явно указанный другой город в адресе/маршруте — база пермская, не срабатываем
+function swapCityGuard(rawAddr, stop, order) {
+  const clean = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
+  const all = (clean(rawAddr) + ' ' + clean(order?.city) + ' ' + clean(stop?.city)).replace(/\s+/g, ' ');
+  if (/перм|кондратово/.test(all)) return false;
+  const cityMatch = all.match(/(?:^|[^а-яёa-z0-9])(?:г\.|город|гор)\s+([а-яё\-]+)/);
+  if (cityMatch && cityMatch[1] && !/^(пермь|перм)$/.test(cityMatch[1])) return true;
+  const KNOWN = ['москва','москвы','москве','спб','санкт-петербург','санкт петербург','питер','екатеринбург','екб','казань','челябинск','тюмень','уфа','нижний новгород','новосибирск','самара','ростов-на-дону','ростов','краснодар','воронеж','саратов','иркутск','омск','красноярск','владивосток','сочи','тула','брянск','орел','туапсе'];
+  for (const city of KNOWN) {
+    if (new RegExp('(^|[^а-яёa-z0-9])' + city + '(?=[^а-яёa-z0-9]|$)').test(all)) return true;
+  }
+  return false;
+}
+
+// Возвращает { level: 'high'|'warn', note } или null
+function checkSwapRisk(stop, order) {
+  if (!state || !state.swapDetector) return null;
+  if (swapCityGuard(stop?.rawAddress || '', stop, order)) return null;
+  const addr = normSwapText(stop?.rawAddress || '');
+  if (!addr) return null;
+  const comment = normSwapText(order?.comment || '');
+  const client = normSwapText(order?.client || '');
+  const clientTokens = client.split(/\s+/).filter(Boolean);
+
+  for (const rec of SWAP_RISK_DB) {
+    const street = normSwapText(rec.street);
+    if (!street) continue;
+    const stRe = new RegExp('(^|[^а-яёa-z0-9])' + swapEsc(street) + '(?=[^а-яёa-z0-9]|$)', 'i');
+    if (!stRe.test(addr)) continue;
+    const houseNum = swapDigitsOnly(rec.house);
+    const houseRe = new RegExp('(^|[^а-яёa-z0-9])' + swapEsc(street) + '[^а-яёa-z0-9]{0,8}0*' + houseNum + '(?![0-9])', 'i');
+    if (!houseRe.test(addr)) continue;
+
+    let aptHit = false;
+    if (rec.apt) {
+      const apt = swapDigitsOnly(rec.apt);
+      if (apt && apt !== houseNum) {
+        aptHit = swapNumbersIn(addr).has(apt) || swapNumbersIn(comment).has(apt);
+      }
+    }
+    let nameHit = false;
+    for (const nm of rec.names || []) {
+      const nmNorm = normSwapText(nm);
+      if (!nmNorm) continue;
+      const nmTokens = nmNorm.split(/\s+/);
+      if (nmTokens.length >= 2) {
+        if (client.includes(nmNorm)) { nameHit = true; break; }
+      } else if (clientTokens.includes(nmNorm)) { nameHit = true; break; }
+    }
+    if (aptHit || nameHit) return { level: 'high', note: rec.note, rec };
+    return { level: 'warn', note: rec.note, rec };
+  }
+  // Полное имя+фамилия (2 слова) на другом адресе — внимание
+  if (clientTokens.length >= 2) {
+    for (const rec of SWAP_RISK_DB) {
+      for (const nm of rec.names || []) {
+        const nmNorm = normSwapText(nm);
+        if (nmNorm && nmNorm.split(/\s+/).length >= 2 && client.includes(nmNorm)) {
+          return { level: 'warn', note: rec.note, rec };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Лучший риск по точке: high приоритетнее warn
+function bestSwapRisk(stop) {
+  if (!state || !state.swapDetector || !stop) return null;
+  let best = null;
+  for (const o of stop.orders || []) {
+    const r = checkSwapRisk(stop, o);
+    if (r) {
+      if (r.level === 'high') return r;
+      if (!best) best = r;
+    }
+  }
+  return best;
+}
+
+// ---------- v1.044: анонимная статистика (Яндекс Метрика 115047766) ----------
+function trackGoal(goalName) {
+  try {
+    if (typeof window.ym === 'function') {
+      window.ym(115047766, 'reachGoal', goalName);
+    }
+  } catch {
+    // офлайн или блокировщик — тихо игнорируем
+  }
+}
+
 function buildPopupElement(stop) {
   const div = document.createElement('div');
   div.className = 'popup-card';
@@ -1535,6 +1688,10 @@ function buildPopupElement(stop) {
     badges.push(
       `<span class="badge badge-danger">${ic('warn')} Вне района (${stop.distFromCenterKm.toFixed(1)} км)</span>`
     );
+  }
+  const popRisk = bestSwapRisk(stop);
+  if (popRisk) {
+    badges.push(`<span class="badge ${popRisk.level === 'high' ? 'badge-danger' : 'badge-warning'}">${ic('warn')} Риск подмены</span>`);
   }
   if (stop.hasReschedulePhone) {
     badges.push(`<span class="badge badge-reschedule">${ic('repeat')} Часто переносит</span>`);
@@ -1637,6 +1794,7 @@ function buildPopupElement(stop) {
   const isPickingThis = state.pickingStopId === stop.id;
   div.innerHTML = `
     <div class="popup-address">${escapeHtml(stop.rawAddress)}</div>
+    ${popRisk ? `<div class="popup-swap-note ${popRisk.level}">${ic('warn')} Риск подмены: ${escapeHtml(popRisk.note)}</div>` : ''}
     <div class="popup-meta">${badges.join('')}</div>
     <div class="popup-orders">${ordersHtml}</div>
     ${decisionBarHtml}
@@ -1816,6 +1974,10 @@ function renderList() {
         stop.lat != null
           ? `https://yandex.ru/maps/?pt=${stop.lng},${stop.lat}&z=16&l=map`
           : `https://yandex.ru/maps/?text=${encodeURIComponent(stop.normAddress)}`;
+      const stopRisk = bestSwapRisk(stop);
+      const stopRiskHtml = stopRisk
+        ? `<div class="swap-risk-banner ${stopRisk.level === 'high' ? 'high' : 'warn'}">${ic('warn')} Риск подмены: ${escapeHtml(stopRisk.note)}</div>`
+        : '';
 
       const badges = [];
       stop.intervals.forEach((iv) => {
@@ -1907,7 +2069,7 @@ function renderList() {
         .join('');
 
       return `
-        <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''} ${
+        <article class="stop-card ${stopRisk ? ('swap-' + stopRisk.level + ' ') : ''}${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''} ${
             state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
           }" data-stop-id="${stop.id}" style="--iv-color: ${color};">
           <div class="stop-header">
@@ -1917,6 +2079,7 @@ function renderList() {
       }</span>
               <div>
                 <div class="stop-address">${escapeHtml(stop.rawAddress)}</div>
+                ${stopRiskHtml}
                 <div class="stop-badges">${
         isLoadingMode && !done
           ? `<span class="badge badge-neutral">Погрузка №${idx + 1} · Доставка №${stop.recommendedIndex}</span>`
@@ -2388,6 +2551,34 @@ function renderSettings() {
       </p>
     </div>
 
+    <div class="panel-card contacts-card">
+      <h3><span>${ic('phone')} Справочные номера</span></h3>
+      <div class="contact-row">
+        <span class="contact-name">КЦ Ламода</span>
+        <a class="contact-tel" href="tel:+78007006446">8 (800) 700-64-46</a>
+        <button class="btn-copy-contact" data-copy-contact="+78007006446" type="button">${ic('copy')} Копировать</button>
+      </div>
+      <div class="contact-row">
+        <span class="contact-name">Долями</span>
+        <a class="contact-tel" href="tel:+78005554224">8 (800) 555-42-24</a>
+        <button class="btn-copy-contact" data-copy-contact="+78005554224" type="button">${ic('copy')} Копировать</button>
+      </div>
+      <div class="contact-row">
+        <span class="contact-name">iBox support</span>
+        <a class="contact-tel" href="tel:+78003334526">8 (800) 333-45-26</a>
+        <button class="btn-copy-contact" data-copy-contact="+78003334526" type="button">${ic('copy')} Копировать</button>
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('warn')} Контроль подмен (Пермь · 10 записей)</span></h3>
+      <label class="checkbox-row setting-row" for="chkSwapDetector"><span class="setting-row-text"><span>Подсвечивать риск подмены в карточках и на карте</span></span><input class="toggle-input" id="chkSwapDetector" type="checkbox" ${state.swapDetector ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <details class="swap-details">
+        <summary>Показать записи базы (10)</summary>
+        ${SWAP_RISK_DB.map((r) => `<div class="swap-record"><strong>${escapeHtml(r.label)}, ${escapeHtml(r.street)}, ${escapeHtml(r.house)}${r.apt ? ' — кв. ' + escapeHtml(r.apt) : ''}</strong> — ${escapeHtml(r.note)}</div>`).join('')}
+      </details>
+    </div>
+
     <div class="panel-card">
       <h3><span>${ic('pin')} Умные подсказки</span></h3>
       <label class="checkbox-row setting-row" for="chkSmartGps"><span class="setting-row-text"><span>Умная подсказка доставки по GPS <span class="beta-badge">BETA</span></span></span><input class="toggle-input" id="chkSmartGps" type="checkbox" ${state.smartGps ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
@@ -2484,6 +2675,21 @@ function renderSettings() {
     });
   }
 
+  els.settingsContent?.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-contact]');
+    if (!copyBtn) return;
+    const value = copyBtn.dataset.copyContact || '';
+    try {
+      await navigator.clipboard.writeText(value);
+      copyBtn.innerHTML = ic('check') + ' Скопировано';
+      setTimeout(() => {
+        copyBtn.innerHTML = ic('copy') + ' Копировать';
+      }, 1800);
+    } catch {
+      copyBtn.textContent = value;
+    }
+  });
+
   const chkPvz = document.getElementById('chkShowPvz');
   if (chkPvz) {
     chkPvz.addEventListener('change', (e) => {
@@ -2494,6 +2700,20 @@ function renderSettings() {
         // ignore
       }
       renderPvzLayer();
+    });
+  }
+
+  const chkSwap = document.getElementById('chkSwapDetector');
+  if (chkSwap) {
+    chkSwap.addEventListener('change', (e) => {
+      state.swapDetector = e.target.checked;
+      try {
+        localStorage.setItem(SWAP_STORAGE_KEY, state.swapDetector ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      renderList();
+      renderMap();
     });
   }
 
@@ -2804,6 +3024,7 @@ els.pdfInput.addEventListener('change', async (e) => {
     if (!data.orders.length) {
       throw new Error('В файле не найдено ни одного заказа.');
     }
+    trackGoal('pdf_loaded');
     await loadRouteData(data, true);
   } catch (err) {
     els.progressBanner.classList.add('hidden');
@@ -2850,7 +3071,7 @@ if (els.brandHomeBtn) {
   });
 }
 
-const startDemo = () => loadRouteData(DEMO_ROUTE_DATA, true, { isDemo: true });
+const startDemo = () => { trackGoal('demo_loaded'); loadRouteData(DEMO_ROUTE_DATA, true, { isDemo: true }); };
 els.btnDemoEmpty.addEventListener('click', startDemo);
 if (els.btnResumeRoute) {
   els.btnResumeRoute.addEventListener('click', resumeDailyRoute);
@@ -2957,8 +3178,10 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.042',
+  version: 'v 1.044',
   changes: [
+    '<strong>📊 Анонимная статистика (Яндекс Метрика)</strong> — техническое обновление: базовые цели использования приложения и загрузки маршрутов, без личных данных; офлайн-режим не затронут',
+    '<strong>📞 Справочные номера в Настройках и контроль подмен</strong> — телефоны КЦ Ламода, Долями и iBox в один клик, а в карточках и на карте — предупреждение о риске подмены заказа по базе Перми',
     '<strong>🎨 Пастельные градиентные карточки по цветам интервалов доставки и обновлённая кнопка «Доставить»</strong>',
     '<strong>🧲 Магнитный фокус у подъезда (BETA)</strong> — подсветка ближайшего заказа в радиусе 50 м в списке и на карте без уведомлений; переключатели в настройках стали классическими тумблерами',
     '<strong>⏱️ Смена интервала доставки по клику прямо в карточке на карте и в списке маршрута</strong> (из интервалов смены, кроме часовых)',

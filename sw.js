@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v1042o';
+const CACHE_NAME = 'routemap-pwa-v1044a';
 const ASSETS = [
   './',
   './index.html',
@@ -52,6 +52,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const ymUrl = new URL(event.request.url);
+  if (ymUrl.hostname === 'mc.yandex.ru' || ymUrl.hostname === 'mc.yandex.com') {
+    return; // статистика не перехватывается и не сохраняется в кэш
+  }
   const url = new URL(event.request.url);
   // v1.042: шрифт Manrope — cache-first с фоновым обновлением (работает офлайн)
   if (
