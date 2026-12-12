@@ -3,7 +3,7 @@ import { normalizeAddressForGrouping } from './geocoder.js';
 // v1.042: максимальный контраст соседних широких интервалов
 // (синий -> красный -> изумрудный -> янтарный -> малиновый -> фиолетовый -> бирюзовый -> терракотовый)
 const INTERVAL_PALETTE = [
-  '#2563eb', // яркий синий (9-14)
+  '#0891b2', // насыщенный бирюзово-голубой (9-14) — не сливается с синими часовыми окнами
   '#ef4444', // насыщенный кораллово-красный (9-15)
   '#10b981', // изумрудно-зелёный (9-21)
   '#f59e0b', // янтарно-оранжевый (13-18)
@@ -127,6 +127,8 @@ export function parseIntervalMinutes(intervalStr) {
   return { start, end, duration: Math.max(30, end - start) };
 }
 
+const HOUR_WINDOW_MAX = 2 * 60; // часовые окна: длительность не более 2 часов
+
 export function buildIntervalColorMap(orders) {
   const unique = [...new Set(orders.map((o) => o.interval || 'Не указан'))];
   unique.sort((a, b) => {
@@ -136,8 +138,17 @@ export function buildIntervalColorMap(orders) {
   });
 
   const map = {};
-  unique.forEach((interval, idx) => {
-    map[interval] = INTERVAL_PALETTE[idx % INTERVAL_PALETTE.length];
+  let broadIdx = 0;
+  unique.forEach((interval) => {
+    const info = parseIntervalMinutes(interval);
+    if (info.duration <= HOUR_WINDOW_MAX) {
+      // v1.044: часовые окна — единый кобальтово-синий, чтобы срочные окна сразу выделялись
+      map[interval] = '#2563eb';
+    } else {
+      // широкие интервалы — палитра широких волн (первый цвет — циан для утренней волны)
+      map[interval] = INTERVAL_PALETTE[broadIdx % INTERVAL_PALETTE.length];
+      broadIdx += 1;
+    }
   });
   return map;
 }

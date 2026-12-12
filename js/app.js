@@ -1496,7 +1496,9 @@ function renderMap() {
         autoPanPaddingTopLeft: [12, 12],
         autoPanPaddingBottomRight: [12, 12]
       });
-      marker.on('popupopen', () => {
+      marker.on('popupopen', (e) => {
+    const ppRoot = e?.popup?.getElement?.() || e?.target?.getPopup?.()?.getElement?.();
+    if (ppRoot) ppRoot.style.setProperty('--iv-color', state.intervalColors[stop.primaryInterval] || '#0891b2');
         state.openPopupStopId = stop.id;
       });
       marker.on('popupclose', () => {
@@ -1712,7 +1714,7 @@ function buildPopupElement(stop) {
     .map((o) => {
       const done = state.doneOrders.has(o.orderId);
       const cancelled = state.cancelledOrders.has(o.orderId);
-      const col = state.intervalColors[o.interval] || '#2563eb';
+      const col = state.intervalColors[o.interval] || (state.intervalColors[stop.primaryInterval] || '#0891b2');
       const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
       return `
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
@@ -1735,7 +1737,7 @@ function buildPopupElement(stop) {
             o.phone
               ? `<div style="margin-top:4px;"><a href="${cleanPhoneHref(
                   o.phone
-                )}" style="font-size:13px;font-weight:600;color:#2563eb;">${ic('phone')} ${escapeHtml(
+                )}" class="popup-tel-pill">${ic('phone')} ${escapeHtml(
                   o.phone
                 )}</a></div>`
               : ''
@@ -1751,23 +1753,17 @@ function buildPopupElement(stop) {
       : state.workMode === 'planning'
         ? `<div class="popup-decision-row">
           <button type="button" class="btn-stop-cancel" data-remove-stop="${stop.id}">${ic('trash')} Удалить</button>
-          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
+          <button type="button" class="btn-stop-deliver${stop.orders.length > 1 ? ' btn-deliver-all' : ''}" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
           stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
         }</button>
         </div>`
         : `<div class="popup-decision-row">
           <button type="button" class="btn-stop-cancel" data-cancel-stop="${stop.id}">${ic('x')} Отменить</button>
-          <button type="button" class="btn-stop-deliver" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
+          <button type="button" class="btn-stop-deliver${stop.orders.length > 1 ? ' btn-deliver-all' : ''}" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
           stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
         }</button>
         </div>`;
   const smsOrder = stop.orders.find((o) => o.phone);
-  const navSvg =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>';
-  const smsSvg =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
-  const pinSvg =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
   const cancelSvg =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
   const searchSvg =
@@ -1778,7 +1774,7 @@ function buildPopupElement(stop) {
         smsOrder.phone,
         stop,
         smsOrder
-      )}" class="popup-sms-btn" title="Отправить СМС с ориентировочным временем"><span class="pa-ico">${smsSvg}</span><span class="pa-lbl">СМС</span></a>`
+      )}" class="popup-sms-btn" title="Отправить СМС с ориентировочным временем">СМС</a>`
     : '';
 
   const renderMoveSlotHtml = (picking) =>
@@ -1788,7 +1784,7 @@ function buildPopupElement(stop) {
           <button type="button" class="popup-split-search" data-search-pick-stop="${stop.id}" title="Найти адрес на карте"><span class="pa-ico">${searchSvg}</span></button>
         </div>`
       : `<div class="popup-pick-single" data-pick-slot>
-          <button type="button" data-pick-stop="${stop.id}"><span class="pa-ico">${pinSvg}</span><span class="pa-lbl">Переместить</span></button>
+          <button type="button" data-pick-stop="${stop.id}">Переместить</button>
         </div>`;
 
   const isPickingThis = state.pickingStopId === stop.id;
@@ -1799,7 +1795,7 @@ function buildPopupElement(stop) {
     <div class="popup-orders">${ordersHtml}</div>
     ${decisionBarHtml}
     <div class="popup-actions">
-      <a href="${navUrl}" target="_blank" rel="noopener"><span class="pa-ico">${navSvg}</span><span class="pa-lbl">Навигатор</span></a>
+      <a href="${navUrl}" target="_blank" rel="noopener">Навигатор</a>
       ${smsActionHtml}
       ${renderMoveSlotHtml(isPickingThis)}
     </div>
@@ -2169,7 +2165,40 @@ function renderList() {
   });
 }
 
+// v1.044: лёгкая перерисовка списка выбившихся адресов без пересоздания ползунка
+function buildOutliersListHtml() {
+  const outliers = state.stops
+    .filter((s) => s.isOutlier)
+    .slice()
+    .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0));
+  if (outliers.length === 0) {
+    return '<p style="font-size:13px;color:#16a34a;">' + ic('check') + ' Все заказы компактно расположены в одном районе (в пределах порога).</p>';
+  }
+  return outliers
+    .map(
+      (s) => `
+          <div class="warn-row warn-row-outlier">
+            <div style="font-weight:700;color:#dc2626;">${ic('warn')} ${escapeHtml(s.rawAddress)}</div>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              От центра района: <strong>${s.distFromCenterKm?.toFixed(1)} км</strong> · До ближайшего заказа: <strong>${s.nearestNeighborKm?.toFixed(1)} км</strong> · Заказов: ${s.orders.length} (${escapeHtml(s.intervals.join(', '))})
+            </div>
+          </div>
+        `
+    )
+    .join('');
+}
+
 function renderAnalytics() {
+  // v1.044: страховка — ошибка в аналитике не должна прерывать renderMap/renderList/renderSettings
+  try {
+    renderAnalyticsInner();
+  } catch (err) {
+    console.error('renderAnalytics failed:', err);
+    return;
+  }
+}
+
+function renderAnalyticsInner() {
   const totalOrders = state.orders.length;
   const totalPrice = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
   const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
@@ -2179,16 +2208,15 @@ function renderAnalytics() {
 
   const intervalRows = Object.entries(state.intervalColors)
     .map(([iv, color]) => {
-      const count = state.orders.filter((o) => o.interval === iv).length;
-      const sum = state.orders
-        .filter((o) => o.interval === iv)
-        .reduce((s, o) => s + (o.totalPrice || 0), 0);
+      const ivOrders = state.orders.filter((o) => o.interval === iv);
+      const count = ivOrders.length;
+      const sum = ivOrders.reduce((s, o) => s + (o.totalPrice || 0), 0);
       return `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #f1f5f9;font-size:13px;">
-          <span><span class="dot" style="background:${color};margin-right:6px;"></span><strong>${escapeHtml(
+        <div class="interval-stat-row">
+          <span class="interval-stat-left"><span class="dot" style="background:${color};margin-right:6px;"></span><strong>${escapeHtml(
         iv
       )}</strong></span>
-          <span>${count} зак. · ${formatMoney(sum)}</span>
+          <span class="interval-stat-right">${count} зак. · ${ivOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0)} пак. · ${ivOrders.reduce((s, o) => s + (o.totalQty || 0), 0)} шт. · <strong class="interval-stat-sum">${formatMoney(sum)}</strong></span>
         </div>
       `;
     })
@@ -2307,14 +2335,15 @@ function renderAnalytics() {
         }
       </h3>
       <div class="slider-row" style="margin-bottom:10px;">
-        <label for="outlierSlider">Порог отклонения: <strong>${state.outlierThresholdKm.toFixed(
+        <label for="outlierSlider">Порог отклонения:</label>
+        <span class="threshold-badge" id="outlierSliderBadge">${state.outlierThresholdKm.toFixed(
           1
-        )} км</strong></label>
+        )} км</span>
         <input id="outlierSlider" type="range" min="1.5" max="15" step="0.5" value="${
           state.outlierThresholdKm
         }" />
       </div>
-      ${outliersHtml}
+      <div id="outlierResults">${outliersHtml}</div>
     </div>
 
     <div class="panel-card">
@@ -2463,10 +2492,20 @@ function renderAnalytics() {
   const slider = document.getElementById('outlierSlider');
   if (slider) {
     slider.addEventListener('input', (e) => {
+      // v1.044: во время жеста не перерисовываем DOM целиком — только цифры и дочерний контейнер,
+      // чтобы палец не терял бегунок после первого шага 0.5 км
       state.outlierThresholdKm = parseFloat(e.target.value);
       recalculateAnalysis();
-      renderAll();
+      const sliderVal = `${state.outlierThresholdKm.toFixed(1)} км`;
+      const sliderBadge = document.getElementById('outlierSliderBadge');
+      if (sliderBadge) sliderBadge.textContent = sliderVal;
+      const outlierResults = document.getElementById('outlierResults');
+      if (outlierResults) outlierResults.innerHTML = buildOutliersListHtml();
+    });
+    slider.addEventListener('change', () => {
+      // при отпускании пальца: сохранение порога и полная перерисовка (бейдж «Районы» и всё остальное)
       saveDailySession();
+      renderAll();
     });
   }
 }
@@ -3178,20 +3217,17 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.044',
+  version: 'v 1.045',
   changes: [
-    '<strong>📊 Анонимная статистика (Яндекс Метрика)</strong> — техническое обновление: базовые цели использования приложения и загрузки маршрутов, без личных данных; офлайн-режим не затронут',
-    '<strong>📞 Справочные номера в Настройках и контроль подмен</strong> — телефоны КЦ Ламода, Долями и iBox в один клик, а в карточках и на карте — предупреждение о риске подмены заказа по базе Перми',
-    '<strong>🎨 Пастельные градиентные карточки по цветам интервалов доставки и обновлённая кнопка «Доставить»</strong>',
-    '<strong>🧲 Магнитный фокус у подъезда (BETA)</strong> — подсветка ближайшего заказа в радиусе 50 м в списке и на карте без уведомлений; переключатели в настройках стали классическими тумблерами',
-    '<strong>⏱️ Смена интервала доставки по клику прямо в карточке на карте и в списке маршрута</strong> (из интервалов смены, кроме часовых)',
-    '<strong>✨ Укрупнены шрифты, бейджи и комментарии в карточках заказов</strong> — для лучшей читаемости на ходу',
-    '<strong>🧠 Переработан алгоритм построения очереди маршрута</strong> — добавлена адаптивная логика под плотный центр и разбросанные районы: часовые окна перехватываются вовремя, соседние открытые заказы не бросаются, а заказы «весь день» (9–21) подхватываются по пути при зелёном запасе времени.',
-    '<strong>📱 Исправлена высота нижней панели на iPhone</strong> — в браузере больше нет лишнего «подвала» под панелью, в установленном приложении она аккуратно встаёт над индикатором «Домой».',
-    '<strong>✨ Поиск переехал в шапку вкладки «Маршрут»</strong> — строка встала в слот «Сводки» с кнопкой очистки, и карта больше не подёргивается при переключении «Карта» ↔ «Маршрут».',
-    '<strong>📱 Обновлена ссылка на канал команды в MAX</strong> — актуальный адрес в Настройках, в карточке «Каналы команды и новости».',
-    '<strong>🧪 Умная подсказка доставки по GPS</strong> — BETA, включается в Настройках: приложение подскажет закрыть точку, когда вы подъехали к адресу или вернулись в приложение.',
-    '<strong>📱 Полноценная кнопка «Назад» на Android</strong> — системная кнопка закрывает справку и «Что нового», ведёт со второстепенных вкладок на «Карту», а со «Карты» — на стартовый экран (маршрут остаётся в памяти).'
+    { v: 'v 1.045', icon: '🗺️', title: 'Карточка точки на карте', text: 'единый стиль с карточками маршрута: шрифт Manrope, чистый белый фон, аккуратный круглый крестик закрытия, телефон-пилюля и компактный ряд кнопок без иконок — окно стало заметно ниже' },
+    { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
+    { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
+    { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
+    { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' },
+    { v: 'v 1.040', icon: '⏱️', title: 'Смена интервала по клику и читаемость', text: 'верхний цветной бейдж точки открывает выбор интервала (кроме часовых); шрифты, бейджи и комментарии укрупнены — удобно читать на ходу' },
+    { v: 'v 1.039', icon: '✨', title: 'Поиск в шапке «Маршрута»', text: 'строка встала в слот «Сводки» с кнопкой очистки; убрано подёргивание карты при переключении вкладок' },
+    { v: 'v 1.038', icon: '🧠', title: 'Умный порядок маршрута', text: 'алгоритм адаптируется под плотный центр и разбросанные районы: часовые окна перехватываются вовремя, соседние заказы не бросаются, «весь день» подхватывается по пути при запасе времени' },
+    { v: 'v 1.036', icon: '🧭', title: 'Умная подсказка GPS и кнопка «Назад»', text: 'подсказка BETA напомнит закрыть точку, когда вы подъехали или вернулись в приложение (включается в Настройках); системная кнопка «Назад» на Android ведёт из модалок и второстепенных вкладок на «Карту», а с «Карты» — на стартовый экран (маршрут остаётся в памяти)' }
   ]
 };
 
@@ -3199,7 +3235,12 @@ function fillWhatsNew() {
   if (els.whatsNewBadge) {
     els.whatsNewBadge.textContent = `Обновление ${APP_RELEASE.version}`;
   }
-  els.whatsNewList.innerHTML = APP_RELEASE.changes.map((item) => `<li>${item}</li>`).join('');
+  const rel = APP_RELEASE.changes.slice(0, 10);
+  els.whatsNewList.innerHTML = rel.map((item, idx) =>
+    `<li class="changelog-card${idx === 0 ? ' changelog-latest' : ''}">` +
+    `<span class="changelog-badge">${item.v}${idx === 0 ? '<em>Актуальная</em>' : ''}</span>` +
+    `<div class="changelog-text"><strong>${item.icon} ${item.title}</strong> — ${item.text}</div></li>`
+  ).join('');
 }
 
 function openWhatsNew() {
