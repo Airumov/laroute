@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v1041c';
+const CACHE_NAME = 'routemap-pwa-v1042k';
 const ASSETS = [
   './',
   './index.html',
@@ -26,8 +26,14 @@ const ASSETS = [
   './data/ekaterinburg_addresses.json',
   './data/kazan_addresses.json',
   './data/samara_addresses.json',
-  './data/nnovgorod_addresses.json'
+  './data/nnovgorod_addresses.json',
+  './fonts/manrope-cyrillic.woff2',
+  './fonts/manrope-cyrillic-ext.woff2',
+  './fonts/manrope-latin.woff2'
 ];
+
+// Отдельный кэш под шрифты Google Fonts (переживает очистку основного кэша)
+const FONT_CACHE_NAME = 'routemap-fonts-v1';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -47,6 +53,27 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  // v1.042: шрифт Manrope — cache-first с фоновым обновлением (работает офлайн)
+  if (
+    url.hostname === 'fonts.googleapis.com' ||
+    url.hostname === 'fonts.gstatic.com'
+  ) {
+    if (event.request.method !== 'GET') return;
+    event.respondWith(
+      caches.open(FONT_CACHE_NAME).then((cache) => {
+        const cached = cache.match(event.request);
+        const network = fetch(event.request)
+          .then((res) => {
+            if (res.ok) cache.put(event.request, res.clone());
+            return res;
+          })
+          .catch(() => cached);
+        return cached || network;
+      })
+    );
+    return;
+  }
+
   // Never intercept external APIs (OSM, Nominatim, Photon, OSRM)
   if (url.origin !== self.location.origin) {
     return;

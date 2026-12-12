@@ -71,7 +71,6 @@ const PVZ_STORAGE_KEY = 'routemap_pvz_visible_v1';
 const SMART_GPS_STORAGE_KEY = 'routemap_smart_gps_v1';
 const SMART_GPS_HIDDEN_KEY = 'routemap_gps_hidden_v1';
 const MAGNETIC_STORAGE_KEY = 'routemap_magnetic_focus_v1';
-
 function loadMagneticFocusEnabled() {
   try {
     return localStorage.getItem(MAGNETIC_STORAGE_KEY) === '1';
@@ -1074,7 +1073,14 @@ function getFilteredStops() {
       ]
         .join(' ')
         .toLowerCase();
-      if (!hay.includes(q)) return false;
+      if (!hay.includes(q)) {
+        // v1.042: умный поиск по «чистым цифрам» — 1234 найдёт 12-34, +7 (900) 123-45-67, DEMO-1234
+        const qDigits = q.replace(/\D/g, '');
+        if (qDigits.length >= 2 && hay.replace(/\D/g, '').includes(qDigits)) {
+          return true;
+        }
+        return false;
+      }
     }
     return true;
   });
@@ -1867,11 +1873,11 @@ function renderList() {
                 <span class="order-client">№${o.num} · ${escapeHtml(o.client)}${
               oResched ? ' ' + ic('repeat') : ''
             }</span>
-                <span style="font-size:15px;font-weight:600;white-space:nowrap;">${formatMoney(o.totalPrice)} (${
+                <span class="order-price">${formatMoney(o.totalPrice)} (${
             o.totalQty
           } шт)</span>
               </div>
-              <div style="font-size:13px;font-weight:400;color:#64748b;margin-top:2px;">
+              <div style="font-size:13px;font-weight:400;color:#475569;margin-top:2px;">
                 ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · ${escapeHtml(shortInterval(o.interval))}
                 ${o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''}
                 ${o.deliveryAttempts > 0 ? ` · попыток: ${o.deliveryAttempts}` : ''}
@@ -1903,7 +1909,7 @@ function renderList() {
       return `
         <article class="stop-card ${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''} ${
             state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
-          }" data-stop-id="${stop.id}">
+          }" data-stop-id="${stop.id}" style="--iv-color: ${color};">
           <div class="stop-header">
             <div class="stop-title-wrap">
               <span class="stop-num" style="background:${done ? '#16a34a' : cancelled ? '#94a3b8' : color};">${
@@ -2949,11 +2955,11 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
 if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
   document.body.classList.add('pwa-standalone');
 }
-
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.041',
+  version: 'v 1.042',
   changes: [
+    '<strong>🎨 Пастельные градиентные карточки по цветам интервалов доставки и обновлённая кнопка «Доставить»</strong>',
     '<strong>🧲 Магнитный фокус у подъезда (BETA)</strong> — подсветка ближайшего заказа в радиусе 50 м в списке и на карте без уведомлений; переключатели в настройках стали классическими тумблерами',
     '<strong>⏱️ Смена интервала доставки по клику прямо в карточке на карте и в списке маршрута</strong> (из интервалов смены, кроме часовых)',
     '<strong>✨ Укрупнены шрифты, бейджи и комментарии в карточках заказов</strong> — для лучшей читаемости на ходу',
