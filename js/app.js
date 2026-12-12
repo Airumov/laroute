@@ -1770,6 +1770,14 @@ function renderList() {
     return a.minOrderNum - b.minOrderNum;
   });
 
+  // v1.041-fix: магнитная точка всегда первая в списке (сразу под баннерами)
+  if (state.magneticFocus && state.magneticTarget && state.magneticTarget.id != null) {
+    const mi = filtered.findIndex(
+      (s) => s.id === state.magneticTarget.id && !isStopClosed(s)
+    );
+    if (mi > 0) filtered.unshift(filtered.splice(mi, 1)[0]);
+  }
+
   if (filtered.length === 0) {
     els.stopsList.innerHTML =
       '<div class="panel-card" style="text-align:center;color:#64748b;">Нет заказов по выбранному фильтру</div>';
@@ -2585,7 +2593,17 @@ function setBarAway(away) {
 function switchTab(tab) {
   state.activeTab = tab;
   scheduleMagneticCheck(false);
-  if (tab === 'list') armMagneticAutoScroll();
+  if (tab === 'list') {
+    armMagneticAutoScroll();
+    if (state.magneticFocus && state.magneticTarget) {
+      renderList();
+      requestAnimationFrame(() => {
+        if (els.viewList && !els.viewList.classList.contains('hidden')) {
+          els.viewList.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    }
+  }
   navSyncView(`route:${tab}`);
   els.viewMap.classList.toggle('hidden', tab !== 'map');
   els.viewList.classList.toggle('hidden', tab !== 'list');
@@ -3529,8 +3547,11 @@ function setMagneticTarget(target) {
   const nextId = target ? target.id : null;
   state.magneticTarget = target;
   if (prevId === nextId) return;
-  const listEl = els.stopsList;
-  const keepScroll = state.activeTab === 'list' && listEl ? listEl.scrollTop : null;
+  const listEl = els.viewList || els.stopsList;
+  // при сбросе цели (отошёл дальше 50 м) сохраняем позицию прокрутки,
+  // при появлении цели — армируем плавный подъём к закреплённой карточке
+  const keepScroll = !nextId && state.activeTab === 'list' && listEl ? listEl.scrollTop : null;
+  if (nextId && state.activeTab === 'list') armMagneticAutoScroll();
   renderAll();
   if (keepScroll != null) listEl.scrollTop = keepScroll;
   if (nextId && state.activeTab === 'map') maybeMagneticFlyTo();
@@ -3545,15 +3566,24 @@ function maybeMagneticAutoScroll() {
   const card = els.stopsList.querySelector(`[data-stop-id="${state.magneticTarget.id}"]`);
   if (!card) return;
   magneticAutoScrollArmed = false;
-  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  requestAnimationFrame(() => {
+    if (els.viewList && !els.viewList.classList.contains('hidden')) {
+      // карточка закреплена первой — прокручиваем контейнер к началу
+      els.viewList.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
 }
 
 function maybeMagneticFlyTo() {
   if (!state.magneticFocus || !state.magneticTarget || !map) return;
   const stop = state.stops.find((s) => s.id === state.magneticTarget.id);
   if (!stop || stop.lat == null || stop.lng == null) return;
-  const targetZoom = Math.max(map.getZoom(), 16);
-  map.flyTo([stop.lat, stop.lng], targetZoom, { animate: true, duration: 0.6 });
+  // мягкое приближение: максимум +1.5 шага и не выше 15.5; если уже близко — меняем только центр
+  const curZoom = map.getZoom() || 14;
+  const targetZoom = curZoom >= 15.5 ? curZoom : Math.min(15.5, curZoom + 1.5);
+  map.flyTo([stop.lat, stop.lng], targetZoom, { animate: true, duration: 1.35, easeLinearity: 0.25 });
 }
 
 function onMagneticEntryFocus() {

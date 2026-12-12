@@ -3350,9 +3350,9 @@ html, body {
 
 /* ---------- v1.041: магнитный фокус у подъезда ---------- */
 .stop-card.is-magnetic {
-  border: 1.5px solid #2563eb;
-  border-left: 4px solid #2563eb;
-  box-shadow: 0 2px 12px rgba(37, 99, 235, 0.18);
+  border: 1.5px solid #2563eb !important;
+  border-left: 4px solid #2563eb !important;
+  box-shadow: 0 2px 12px rgba(37, 99, 235, 0.18) !important;
 }
 
 .stop-card.is-magnetic .btn-deliver-all,
