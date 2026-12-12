@@ -2,7 +2,7 @@
 // 1) Instant local offline database for Perm & Kondratovo (44,995 houses)
 // 2) Online fallback (ArcGIS -> Nominatim) for rare/new buildings
 
-const CACHE_KEY = 'routemap_geo_cache_v14';
+const CACHE_KEY = 'routemap_geo_cache_v16';
 const MANUAL_CACHE_KEY = 'routemap_manual_geo_v1';
 const CITY_CACHE_KEY = 'routemap_city_bounds_v3';
 
