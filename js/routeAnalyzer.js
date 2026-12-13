@@ -129,7 +129,10 @@ export function parseIntervalMinutes(intervalStr) {
 
 const HOUR_WINDOW_MAX = 2 * 60; // часовые окна: длительность не более 2 часов
 
+const HOUR_PALETTE = ['#2563eb', '#9333ea', '#e11d48', '#0d9488', '#d97706', '#4f46e5', '#059669'];
+
 export function buildIntervalColorMap(orders) {
+  let hourIdx = 0;
   const unique = [...new Set(orders.map((o) => o.interval || 'Не указан'))];
   unique.sort((a, b) => {
     const pa = parseIntervalMinutes(a);
@@ -143,7 +146,7 @@ export function buildIntervalColorMap(orders) {
     const info = parseIntervalMinutes(interval);
     if (info.duration <= HOUR_WINDOW_MAX) {
       // v1.044: часовые окна — единый кобальтово-синий, чтобы срочные окна сразу выделялись
-      map[interval] = '#2563eb';
+      map[interval] = HOUR_PALETTE[hourIdx++ % HOUR_PALETTE.length];
     } else {
       // широкие интервалы — палитра широких волн (первый цвет — циан для утренней волны)
       map[interval] = INTERVAL_PALETTE[broadIdx % INTERVAL_PALETTE.length];

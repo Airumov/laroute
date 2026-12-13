@@ -128,7 +128,7 @@ html, body {
 
 .brand-subtitle {
   font-size: 11px;
-  color: #94a3b8;
+  color: #64748b;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -461,7 +461,7 @@ html, body {
   padding-top: 12px;
   border-top: 1px solid var(--border);
   text-align: center;
-}
+  margin: 14px auto 14px auto !important;}
 
 .support-link {
   display: inline-flex;
@@ -500,14 +500,14 @@ html, body {
   padding: 6px 11px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--surface-alt);
+  background: #ffffff;
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.15s;
-}
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.10);}
 
 .filter-pill.active {
   background: var(--header-bg);
@@ -829,12 +829,13 @@ html, body {
 }
 
 .popup-actions {
-  display: flex;
+  display: grid !important;
   align-items: stretch;
-  gap: 6px;
+  gap: 8px !important;
   margin-top: 8px;
   flex-shrink: 0;
-}
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
+  width: 100% !important;}
 
 .popup-actions a,
 .popup-actions button {
@@ -2162,8 +2163,8 @@ html, body {
 
 .app-version {
   font-size: 10px;
-  color: var(--text-muted);
-  font-weight: 600;
+  color: #94a3b8;
+  font-weight: 500;
   margin-left: 3px;
   vertical-align: 1px;
 }
@@ -2520,7 +2521,7 @@ html, body {
 /* контент списков: отступ под капсулы и под нижнюю плашку */
 .view-scroll {
   padding-top: calc(var(--filter-h, 0px) + 12px);
-  padding-bottom: var(--nav-reserve, calc(96px + env(safe-area-inset-bottom, 0px)));
+  padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
 }
 
 /* кнопка «Маршрут» и зум — под рядом капсул */
@@ -2665,15 +2666,14 @@ html, body {
   right: 10px;
   bottom: max(8px, calc(env(safe-area-inset-bottom) - 16px));
   z-index: 30;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: none;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
   border-radius: 24px;
   /* v1.031: в браузере — компактный нижний отступ, без белого «подвала» под подписями */
   padding: 7px 8px calc(8px + min(env(safe-area-inset-bottom, 0px), 6px));
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
-}
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08), 0 8px 24px rgba(15, 23, 42, 0.14) !important;}
 
 /* v1.033: в PWA компактный отступ — max(8px, env−16px): панель прикрывает закруглённые углы экрана, но без широкой пустой полосы под подписями */
 @media (display-mode: standalone) {
@@ -3998,4 +3998,53 @@ button, input, select, textarea {
 }
 .changelog-text strong {
   color: #0f172a;
+}
+
+/* ---------- v1.046: приглушённый фон вкладок и шапки ---------- */
+#viewList, #viewAnalytics, #viewSettings { background: linear-gradient(180deg, #f1f5f9 0%, #d8e0eb 35%, #a8b5c8 100%) !important; }
+
+/* v1046j: симметричный нижний ряд кнопок попапа */
+.popup-actions > button, .popup-actions > a, .popup-actions > div, .popup-actions a.popup-sms-btn, .popup-actions .btn-move-stop, .popup-actions .popup-pick-single button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  white-space: nowrap !important;
+  overflow: visible !important;
+}
+.popup-actions > a, .popup-actions > button, .popup-actions .popup-pick-single button {
+  width: 100% !important;
+  min-width: 0 !important;
+  padding: 0 8px !important;
+}
+.popup-actions a.popup-sms-btn {
+  width: auto !important;
+  min-width: 0 !important;
+  padding: 0 14px !important;
+}
+
+/* v1046n: комфортная ширина попапа + единый ряд кнопок */
+.leaflet-popup-content { width: min(316px, 84vw) !important; max-width: min(316px, 84vw) !important; box-sizing: border-box !important; margin: 14px 16px !important; }
+.popup-decision-row, .popup-actions { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; margin-left: 0 !important; margin-right: 0 !important; }
+.popup-actions > a, .popup-actions .popup-pick-single button { color: #334155 !important; }
+.popup-actions a.popup-sms-btn { color: #15803d !important; }
+
+/* v1046o: единая форма пилюли для кнопок нижнего ряда попапа */
+.popup-actions > a, .popup-actions > button, .popup-actions .btn-move-stop, .popup-actions .popup-pick-single button, .popup-actions a.popup-sms-btn {
+  border-radius: 999px !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  background: #ffffff !important;
+  color: #334155 !important;
+}
+.popup-actions a.popup-sms-btn {
+  border-radius: 999px !important;
+  background: #f0fdf4 !important;
+  border: 1px solid #bbf7d0 !important;
+  color: #15803d !important;
 }
