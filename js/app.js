@@ -162,6 +162,7 @@ function loadGpsHiddenStops() {
 }
 
 const state = {
+  isRouteLoading: false,
   meta: null,
   orders: [],
   stops: [],
@@ -860,6 +861,8 @@ function showCenterLoader(title, subtitle, pct = 10) {
 }
 
 function hideCenterLoader() {
+  state.isRouteLoading = false;
+  if (window.maybeShowSummaryHint) { setTimeout(() => window.maybeShowSummaryHint(true), 1300); }
   if (!els.routeLoadingOverlay) return;
   els.routeLoadingOverlay.classList.add('hidden');
 }
@@ -904,6 +907,7 @@ function initSupportToast() {
 }
 
 async function loadRouteData(data, shouldGeocode = true, options = {}) {
+  state.isRouteLoading = true;
   hideSupportToast(0);
   if (state.geocodeAbort) {
     state.geocodeAbort.abort();
@@ -2215,7 +2219,8 @@ function renderAnalyticsInner() {
           <span class="interval-stat-left"><span class="dot" style="background:${color};margin-right:6px;"></span><strong>${escapeHtml(
         iv
       )}</strong></span>
-          <span class="interval-stat-right">${count} зак. · ${ivOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0)} пак. · ${ivOrders.reduce((s, o) => s + (o.totalQty || 0), 0)} шт. · <strong class="interval-stat-sum">${formatMoney(sum)}</strong></span>
+          <span class="interval-stat-mid">${count} зак. · ${ivOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0)} пак. · ${ivOrders.reduce((s, o) => s + (o.totalQty || 0), 0)} шт.</span>
+          <span class="interval-stat-sum">${formatMoney(sum)}</span>
         </div>
       `;
     })
@@ -2855,6 +2860,7 @@ function setBarAway(away) {
 }
 
 function switchTab(tab) {
+  if (tab !== 'map' && window.hideSummaryHint) window.hideSummaryHint();
   state.activeTab = tab;
   scheduleMagneticCheck(false);
   if (tab === 'list') {
@@ -3216,8 +3222,10 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.046',
+  version: 'v 1.48.81',
   changes: [
+    { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
+  { v: 'v 1.047', icon: '💡', title: 'Подсказка про светофоры', text: 'Мягкая одноразовая подсказка: нажмите на сводку, чтобы открыть светофоры интервалов на карте' },
     { v: 'v 1.046', icon: '🌥️', title: 'Контрастный фон экранов', text: 'подложка вкладок «Маршрута», «Районов» и «Настроек» и верхняя шапка стали на пару тонов темнее — светло-пастельные карточки маршрута чётко выделяются и не сливаются; парящие капсулы интервалов и плавное растворение карточек на границах сверху и снизу сохранены' },
     { v: 'v 1.045', icon: '🗺️', title: 'Карточка точки на карте', text: 'единый стиль с карточками маршрута: шрифт Manrope, чистый белый фон, аккуратный круглый крестик закрытия, телефон-пилюля и компактный ряд кнопок без иконок — окно стало заметно ниже' },
     { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
@@ -3225,15 +3233,19 @@ const APP_RELEASE = {
     { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
     { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' },
     { v: 'v 1.040', icon: '⏱️', title: 'Смена интервала по клику и читаемость', text: 'верхний цветной бейдж точки открывает выбор интервала (кроме часовых); шрифты, бейджи и комментарии укрупнены — удобно читать на ходу' },
-    { v: 'v 1.039', icon: '✨', title: 'Поиск в шапке «Маршрута»', text: 'строка встала в слот «Сводки» с кнопкой очистки; убрано подёргивание карты при переключении вкладок' },
-    { v: 'v 1.038', icon: '🧠', title: 'Умный порядок маршрута', text: 'алгоритм адаптируется под плотный центр и разбросанные районы: часовые окна перехватываются вовремя, соседние заказы не бросаются, «весь день» подхватывается по пути при запасе времени' },
-    { v: 'v 1.037', icon: '📱', title: 'Нижняя панель на iPhone и канал MAX', text: 'исправлена высота нижней панели: в браузере больше нет лишнего «подвала», в установленном приложении панель аккуратно встаёт над индикатором «Домой»; обновлена ссылка на канал команды в MAX в Настройках' }
+    { v: 'v 1.039', icon: '✨', title: 'Поиск в шапке «Маршрута»', text: 'строка встала в слот «Сводки» с кнопкой очистки; убрано подёргивание карты при переключении вкладок' }
   ]
 };
 
+const APP_RELEASE_BADGE = (() => {
+  const parts = APP_RELEASE.version.replace('v ', '').split('.');
+  const release = parts[1] || '';
+  return 'v 1.' + (release.length >= 3 ? release : '0' + release);
+})();
+
 function fillWhatsNew() {
   if (els.whatsNewBadge) {
-    els.whatsNewBadge.textContent = `Обновление ${APP_RELEASE.version}`;
+    els.whatsNewBadge.textContent = `Обновление ${APP_RELEASE_BADGE}`;
   }
   const rel = APP_RELEASE.changes.slice(0, 10);
   els.whatsNewList.innerHTML = rel.map((item, idx) =>
@@ -3252,13 +3264,13 @@ function openWhatsNew() {
 
 function initWhatsNewModal() {
   if (!els.whatsNewModal || !els.whatsNewList) return false;
-  if (els.whatsNewBadgePill) els.whatsNewBadgePill.textContent = APP_RELEASE.version;
+  if (els.whatsNewBadgePill) els.whatsNewBadgePill.textContent = APP_RELEASE_BADGE;
   // Закрытие вешаем всегда — окно можно открыть кнопкой в шапке и после «Понятно»
   const dismiss = () => {
     els.whatsNewModal.classList.add('hidden');
     navConsumeIfModal('whatsnew');
     try {
-      localStorage.setItem(SEEN_VERSION_KEY, APP_RELEASE.version);
+      localStorage.setItem(SEEN_VERSION_KEY, APP_RELEASE_BADGE);
     } catch {
       // ignore storage errors
     }
@@ -3277,7 +3289,7 @@ function initWhatsNewModal() {
   } catch {
     // ignore storage errors
   }
-  if (seen === APP_RELEASE.version) return false;
+  if (seen === APP_RELEASE_BADGE) return false;
   openWhatsNew();
   return true;
 }
@@ -3391,6 +3403,7 @@ if (!showedWhatsNew) {
 const openGuide = () => {
   if (els.guideModal) els.guideModal.classList.remove('hidden');
   navOpenModal('guide');
+  if (window.gcarReset) window.gcarReset();
 };
 const closeGuide = () => {
   if (els.guideModal) els.guideModal.classList.add('hidden');
@@ -3889,3 +3902,212 @@ if ('serviceWorker' in navigator) {
     .then((reg) => reg.update().catch(() => {}))
     .catch(() => {});
 }
+
+// v1.047: одноразовая подсказка «Сводка → светофоры» на карте
+(function initSummaryHint() {
+  const KEY = 'laroute_summary_hint_seen_v1';
+  let armTimer = null;
+  let hideTimer = null;
+  let tip = null;
+  let summaryHintActive = false;
+
+  function seen() {
+    try { return localStorage.getItem(KEY) === '1'; } catch (e) { return true; }
+  }
+  function markSeen() {
+    try { localStorage.setItem(KEY, '1'); } catch (e) {}
+  }
+  function clearTimers() {
+    if (armTimer) { clearTimeout(armTimer); armTimer = null; }
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+  }
+  function teardown() {
+        summaryHintActive = false;clearTimers();
+    const strip = document.querySelector('.summary-strip');
+    if (strip) strip.classList.remove('summary-hint-pulse');
+    if (tip) {
+      tip.classList.remove('summary-tip-visible');
+      const el = tip;
+      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 250);
+      tip = null;
+    }
+  }
+  function progressModalOpen() {
+    const sel = '.route-loading, .route-loading-overlay, .center-loader, .progress-modal, .progress-overlay, .loading-overlay, #progressModal, .modal-overlay, .progress-panel, .load-overlay, .route-progress, .loader-overlay, .app-loader, .modal-backdrop';
+    for (const el of document.querySelectorAll(sel)) {
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) continue;
+      if (el.classList.contains('hidden') || el.classList.contains('is-hidden')) continue;
+      if ((el.textContent || '').indexOf('Формируем маршрут') !== -1) return true;
+    }
+    return false;
+  }
+  function mapTabActive() {
+    const panel = document.getElementById('viewMap');
+    if (!panel) return false;
+    return getComputedStyle(panel).display !== 'none';
+  }
+  function routeLoaded() {
+    return !!document.querySelector('.stop-num, .popup-order-item');
+  }
+  function summaryCollapsed() {
+    const strip = document.querySelector('.summary-strip');
+    if (!strip) return false;
+    if (strip.classList.contains('expanded') || strip.classList.contains('open') || strip.classList.contains('is-open')) return false;
+    const lights = document.querySelector('.traffic-strip, .traffic-panel, .lights-panel, .summary-lights, .interval-lights');
+    if (lights && lights.offsetParent) return false;
+    return true;
+  }
+  function showTip(strip) {
+    const old = document.querySelector('.summary-onboarding-tip');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    const rect = strip.getBoundingClientRect();
+    tip = document.createElement('div');
+    tip.className = 'summary-onboarding-tip';
+    tip.setAttribute('role', 'note');
+    tip.textContent = 'Нажмите на сводку, чтобы открыть светофоры';
+    tip.style.top = (rect.bottom + 8) + 'px';
+    tip.style.right = Math.max(12, window.innerWidth - rect.right) + 'px';
+    document.body.appendChild(tip);
+    summaryHintActive = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (tip) { tip.classList.add('summary-tip-visible'); markSeen(); } }));
+  }
+  function maybeShowSummaryHint(immediate) {
+    if (summaryHintActive) return;
+    if (seen()) { return; }
+    if (progressModalOpen()) { clearTimers(); return; }
+    if (state && state.isRouteLoading) { clearTimers(); return; }
+    const strip = document.querySelector('.summary-strip');
+    if (!strip) { clearTimers(); return; }
+    if (!mapTabActive()) { clearTimers(); return; }
+    if (!routeLoaded()) return;
+    if (!summaryCollapsed()) { clearTimers(); return; }
+    if (armTimer || hideTimer || tip) return;
+    armTimer = setTimeout(() => {
+      armTimer = null;
+      if (seen()) return;
+      if (!mapTabActive() || !summaryCollapsed() || progressModalOpen() || (state && state.isRouteLoading)) return;
+      showTip(strip);
+      strip.classList.add('summary-hint-pulse');
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      hideTimer = setTimeout(() => {
+        hideTimer = null;
+        teardown();
+      }, 7000);
+    }, immediate ? 0 : 1200);
+  }
+  document.addEventListener('click', (e) => {
+    if (seen()) return;
+    if (e.target.closest('.summary-strip')) {
+      clearTimers();
+      const strip = document.querySelector('.summary-strip');
+      if (strip) strip.classList.remove('summary-hint-pulse');
+      if (tip) { tip.classList.remove('summary-tip-visible'); const el = tip; setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 200); tip = null; }
+      markSeen();
+      return;
+    }
+    if (e.target.closest('.bottom-nav, .topbar, [data-view], .nav-btn, .view-switch, .tab-btn')) {
+      setTimeout(maybeShowSummaryHint, 60);
+    }
+  }, true);
+  let moTimer = null;
+  if (window.MutationObserver) {
+    const mo = new MutationObserver(() => {
+      if (moTimer) return;
+      moTimer = setTimeout(() => { moTimer = null; maybeShowSummaryHint(); }, 80);
+    });
+    mo.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['class', 'style', 'hidden'] });
+  }
+  window.maybeShowSummaryHint = maybeShowSummaryHint;
+  window.hideSummaryHint = teardown;
+})();
+
+/* ================= Онбординг-гид «Как пользоваться» (v 1.048) ================= */
+(function initGuideCarousel() {
+  const SLIDES = [
+    { t: 'Загрузка маршрута из PDF',
+      x: 'Выберите PDF маршрутного листа — приложение само разберёт адреса, квартиры, пакеты, суммы и комментарии. Хотите проверить функции без файла — жмите «Посмотреть на демо-данных».',
+      ill: '<div class="gi-card gi-pdf"><span class="gi-ico">📄</span><span>МЛ 12.12.pdf</span></div><div class="gi-arrow">↓</div><div class="gi-card gi-rows"><div class="gi-row"><span>ул. Ленина, 14–22</span><b>2 пак</b></div><div class="gi-row"><span>Комсомольский пр., 7к2</span><b>3 пак</b></div><div class="gi-row dim"><span>ул. Садовая, 3</span><b>1 пак</b></div></div>' },
+    { t: 'Карта и светофоры интервалов',
+      x: 'Каждая волна доставки имеет свой цвет на карте. Нажмите на верхнюю плашку «Сводка» — раскроются светофоры интервалов, где можно отфильтровать нужные окна доставки.',
+      ill: '<div class="gi-sum-chip">Сводка · 9–13 · 5 точек</div><div class="gi-lights"><i style="background:#2563eb"></i><i style="background:#9333ea"></i><i style="background:#e11d48"></i><i style="background:#0d9488"></i><i style="background:#d97706"></i></div><div class="gi-map-hint">Каждая волна — свой цвет на карте</div>' },
+    { t: 'Виды маркеров на карте',
+      x: 'На карте форма и размер точки сразу подсказывают тип доставки: обычный кружок — один заказ на адрес, увеличенный кружок с цифрой — несколько заказов в один дом, а квадратный маркер выделяет доставку в точный час.',
+      ill: '<div class="gi-pair"><div class="gi-tile"><span style="display:inline-block;width:16px;height:16px;border-radius:50%;background:#2563eb"></span><b>1 заказ</b></div><div class="gi-tile"><span style="display:inline-block;width:28px;height:28px;border-radius:50%;background:#2563eb;color:#fff;font-size:13px;font-weight:800;line-height:28px;text-align:center">3</span><b>Несколько заказов</b></div><div class="gi-tile"><span style="display:inline-block;width:14px;height:14px;border-radius:4px;background:#e11d48"></span><b>Точный час</b></div></div><div class="gi-map-hint">Форма и размер точки — тип доставки</div>' },
+    { t: 'Режимы: Планирование и Доставка',
+      x: 'Режимы переключаются автоматически. После загрузки PDF включается „Планирование“: доступна кнопка „Удалить“ лишнюю точку и шаблон СМС с уточнением актуальности заказа на завтра. Как только вы нажимаете первую кнопку „Доставить“, режим переходит в „Доставку“ — появляется кнопка „Отменить“ заказ и шаблон СМС со временем прибытия.',
+      ill: '<div class="gi-pair"><div class="gi-tile"><span>📋</span><b>Планирование<br><span style="font-weight:500;font-size:10.5px;color:#475569">Удалить точку<br>СМС на завтра</span></b></div><div class="gi-tile"><span>🚚</span><b>Доставка<br><span style="font-weight:500;font-size:10.5px;color:#475569">Отменить заказ<br>СМС о прибытии</span></b></div></div><div class="gi-map-hint">Планирование — до выезда, Доставка — на линии</div>' },
+    { t: 'Умная очередность объезда',
+      x: 'Планировщик выстраивает оптимальный порядок точек и перехватывает срочные часовые интервалы (например, 11–12) — порядок формируется в том числе для расчёта примерного времени прибытия (ETA) к каждому клиенту.',
+      ill: '<div class="gi-route"><span class="gi-pt">1</span><span class="gi-ln"></span><span class="gi-pt">2</span><span class="gi-ln"></span><span class="gi-pt">3</span><span class="gi-ln"></span><span class="gi-pt">4</span></div><div class="gi-badges"><span class="gi-badge" style="background:#e11d48">11–12</span><span class="gi-badge" style="background:#0d9488">9–13</span></div><div class="gi-map-hint">Срочные интервалы — первыми</div>' },
+    { t: 'Всё под рукой в карточке заказа',
+      x: 'В один тап — навигатор, готовое СМС клиенту или просмотр точки на карте. Нажатие на цветной бейдж интервала (кроме часовых) позволяет сменить окно доставки, а поиск находит «12-34» даже по запросу «1234».',
+      ill: '<div class="gi-order"><div class="gi-ord-top"><span class="gi-badge" style="background:#ffe4e6;color:#be123c">11–12</span><span class="gi-ord-addr">ул. Садовая, 3 · кв. 34</span></div><div class="gi-ord-btns"><span class="gi-mini">Нав.</span><span class="gi-mini">SMS</span><span class="gi-mini">На карте</span></div></div><div class="gi-map-hint">Бейдж интервала — смена окна доставки</div>' },
+    { t: 'Районы, ПВЗ и далёкие точки',
+      x: 'Вкладка «Районы» показывает фронт работы на день: подсвечивает заказы на адрес ПВЗ и находит случайные заказы в стороне — радиус подбирается плавным ползунком.',
+      ill: '<div class="gi-pills"><span class="gi-pill">ПВЗ · 3 заказа</span><span class="gi-pill warn">В стороне · 1</span></div><div class="gi-slider"><span class="gi-track"><i class="gi-knob"></i></span><span class="gi-slide-lbl">радиус</span></div><div class="gi-map-hint">Плавный ползунок радиуса поиска</div>' },
+    { t: 'Безопасность и магнитный фокус',
+      x: 'Детектор подскажет, если по адресу или клиенту были случаи подмены вещей. При возврате в приложение у подъезда (в радиусе 50 м) нужный заказ сам поднимется наверх — включается в Настройках. Телефоны КЦ Ламода, Долями и iBox всегда под рукой.',
+      ill: '<div class="gi-pair"><div class="gi-tile"><span>🛡️</span><b>Безопасность</b></div><div class="gi-tile"><span>🧲</span><b>Магнитный фокус</b></div></div><div class="gi-map-hint">Радиус 50 м — заказ сам наверх</div>' },
+    { t: 'Работает как приложение даже без сети',
+      x: 'В меню браузера выберите «Установить приложение» или «Добавить на гл. экран» — laRoute запустится без адресной строки, маршрут сохранится в телефоне и будет работать даже в лифте без связи.',
+      ill: '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 18px 18px 18px;width:100%;gap:10px"><div class="empty-brand-logo" aria-label="laRoute"> <span class="la-wordmark la-wordmark-hero"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> </div> <h2>Твой <span class="slogan-accent">support</span> на маршруте</h2><div class="gi-map-hint" style="margin-top:2px">Хорошей смены!</div></div>' }
+  ];
+  const modal = document.getElementById('guideModal');
+  if (!modal) return;
+  const card = modal.querySelector('.guide-card');
+  if (!card) return;
+  card.classList.add('gcar-card');
+  card.innerHTML = '<button class="gcar-x" id="gcarClose" type="button" aria-label="Закрыть">✕</button>'
+    + '<div class="gcar-ill"><div class="gi-col gi-in" id="gcarIll"></div></div>'
+    + '<div class="gcar-body">'
+    + '<div class="gcar-dots" id="gcarDots"></div>'
+    + '<h2 class="gcar-title" id="guideModalTitle"></h2>'
+    + '<p class="gcar-text" id="gcarText"></p>'
+    + '</div>'
+    + '<div class="gcar-nav">'
+    + '<button class="gcar-btn gcar-btn-back" id="gcarPrev" type="button">Назад</button>'
+    + '<button class="gcar-btn gcar-btn-next" id="gcarNext" type="button">Далее</button>'
+    + '</div>';
+  let gIdx = 0;
+  let tX = 0;
+  let tY = 0;
+  function render() {
+    const s = SLIDES[gIdx];
+    const iEl = document.getElementById('gcarIll');
+    iEl.innerHTML = s.ill;
+    document.getElementById('guideModalTitle').textContent = s.t;
+    document.getElementById('gcarText').textContent = s.x;
+    const dotsWrap = document.getElementById('gcarDots');
+    dotsWrap.innerHTML = SLIDES.map((_, i) => '<button class="gcar-dot' + (i === gIdx ? ' active' : '') + '" type="button" aria-label="Слайд ' + (i + 1) + ' из 9"></button>').join('');
+    dotsWrap.querySelectorAll('.gcar-dot').forEach((d, i) => d.addEventListener('click', () => { gIdx = i; render(); }));
+    const prevBtn = document.getElementById('gcarPrev');
+    prevBtn.disabled = gIdx === 0;
+    prevBtn.style.display = gIdx === 0 ? 'none' : '';
+    document.getElementById('gcarNext').textContent = gIdx === SLIDES.length - 1 ? 'Понятно, в работу!' : 'Далее';
+  }
+  function nextSlide() {
+    if (gIdx < SLIDES.length - 1) { gIdx++; render(); } else { closeGuide(); }
+  }
+  function prevSlide() {
+    if (gIdx > 0) { gIdx--; render(); }
+  }
+  card.addEventListener('touchstart', (e) => {
+    tX = e.touches[0].clientX;
+    tY = e.touches[0].clientY;
+  }, { passive: true });
+  card.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - tX;
+    const dy = e.changedTouches[0].clientY - tY;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) nextSlide();
+      else prevSlide();
+    }
+  });
+  document.getElementById('gcarClose').addEventListener('click', closeGuide);
+  document.getElementById('gcarPrev').addEventListener('click', prevSlide);
+  document.getElementById('gcarNext').addEventListener('click', nextSlide);
+  window.gcarReset = () => {gIdx = 0; render(); };
+  render();
+})();

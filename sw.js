@@ -1,4 +1,4 @@
-const CACHE_NAME = 'routemap-pwa-v1046q';
+const CACHE_NAME = 'routemap-pwa-v148-81';
 const ASSETS = [
   './',
   './index.html',
@@ -18,8 +18,7 @@ const ASSETS = [
   './js/rescheduleClients.js',
   './js/osrmRouter.js',
   './js/demoData.js',
-  './data/pvz_points.json',
-  './data/perm_addresses.json',
+  './data/pvz_points.json',   './data/perm_addresses.json',
   './data/perm_addon.json',
   './data/ufa_addresses.json',
   './data/chelyabinsk_addresses.json',

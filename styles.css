@@ -124,6 +124,7 @@ html, body {
   color: #94a3b8;
   margin-left: 4px;
   vertical-align: baseline;
+  white-space: nowrap;
 }
 
 .brand-subtitle {
@@ -1970,6 +1971,7 @@ html, body {
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .whats-new-list {
@@ -3748,10 +3750,10 @@ button, input, select, textarea {
 
 /* ---------- v1.044: строки интервалов «Фронт работы на день» ---------- */
 .interval-stat-row {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 0;
   border-bottom: 1px solid #f1f5f9;
   font-size: 13px;
@@ -3760,6 +3762,16 @@ button, input, select, textarea {
 .interval-stat-left {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+.interval-stat-mid {
+  text-align: center;
+  font-size: 12.5px;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .interval-stat-right {
@@ -3773,8 +3785,11 @@ button, input, select, textarea {
 }
 
 .interval-stat-sum {
+  text-align: right;
   font-weight: 600;
   color: #0f172a;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- v1.045: попап точки в стиле карточек «Маршрута» ---------- */
@@ -4048,3 +4063,131 @@ button, input, select, textarea {
   border: 1px solid #bbf7d0 !important;
   color: #15803d !important;
 }
+
+/* v1.047: мягкая одноразовая подсказка «Сводка → светофоры» */
+@keyframes summaryHintPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+  50% { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22); }
+}
+.summary-strip.summary-hint-pulse {
+  animation: summaryHintPulse 1.4s ease-in-out 2;
+}
+.summary-onboarding-tip {
+  position: fixed;
+  z-index: 9999;
+  background: #1e293b;
+  color: #f8fafc;
+  font-family: 'Manrope', sans-serif;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  border-radius: 12px;
+  padding: 8px 12px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+  max-width: min(280px, calc(100vw - 32px));
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  pointer-events: none;
+}
+.summary-onboarding-tip.summary-tip-visible {
+  opacity: 1 !important;
+  visibility: visible !important;
+  transform: translateY(0) !important;
+}
+.summary-onboarding-tip::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  right: 16px;
+  width: 10px;
+  height: 10px;
+  background: #1e293b;
+  transform: rotate(45deg);
+  border-radius: 2px;
+}
+
+
+/* ================= Онбординг-гид «Как пользоваться» (v 1.048) ================= */
+.guide-card.gcar-card {
+  border-radius: 26px;
+  height: min(560px, calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  display: flex;
+  flex-direction: column;
+}
+.gcar-x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, 0.9);
+  color: #475569;
+  font-size: 13px;
+  line-height: 26px;
+  text-align: center;
+  cursor: pointer;
+  z-index: 3;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.16);
+}
+.gcar-ill {background: linear-gradient(165deg, #eef2ff 0%, #e0e7ff 52%, #ede9fe 100%); border-radius: 25px 25px 0 0; display: flex; flex-direction: column; justify-content: center;
+      padding: 26px 18px 22px 18px !important; min-height: 212px !important; height: auto !important; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 12px !important; box-sizing: border-box !important; height: 212px !important; max-height: 212px !important; flex-shrink: 0 !important;}
+.gi-col { display: flex; flex-direction: column; align-items: stretch; gap: 9px; width: 100%; max-width: 300px; margin: 0 auto; }
+.gi-in { animation: gcarIllIn 0.28s ease; }
+@keyframes gcarIllIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.gi-card { background: #ffffff; border: 1px solid #dbe3ef; border-radius: 14px; padding: 10px 12px; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); }
+.gi-pdf { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: #1e293b; }
+.gi-ico { font-size: 18px; }
+.gi-arrow { text-align: center; color: #2563eb; font-size: 16px; font-weight: 700; }
+.gi-rows { display: flex; flex-direction: column; gap: 6px; }
+.gi-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #334155; }
+.gi-row b { font-weight: 700; color: #1e293b; }
+.gi-row.dim { opacity: 0.65; }
+.gi-sum-chip { align-self: center; background: #1e293b; color: #ffffff; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 6px 14px; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18); }
+.gi-lights { display: flex; justify-content: center; gap: 6px; }
+.gi-lights i { width: 22px; height: 10px; border-radius: 999px; display: inline-block; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12); }
+.gi-route { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.gi-pt { width: 26px; height: 26px; border-radius: 50%; background: #2563eb; color: #ffffff; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.3); }
+.gi-ln { width: 18px; height: 2px; background: #c7d2fe; border-radius: 2px; }
+.gi-badge { color: #ffffff; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 3px 9px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18); }
+.gi-badges { display: flex; justify-content: center; gap: 8px; }
+.gi-order { background: #ffffff; border: 1px solid #dbe3ef; border-radius: 14px; padding: 11px 12px; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); display: flex; flex-direction: column; gap: 9px; }
+.gi-ord-top { display: flex; align-items: center; gap: 8px; }
+.gi-ord-addr { font-size: 12.5px; font-weight: 700; color: #1e293b; }
+.gi-ord-btns { display: flex; gap: 6px; }
+.gi-mini { flex: 1; text-align: center; font-size: 11.5px; font-weight: 700; color: #2563eb; background: #f0f5ff; border: 1px solid #c7d7fe; border-radius: 999px; padding: 5px 0; }
+.gi-pills { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.gi-pill { background: #ffffff; border: 1px solid #dbe3ef; border-radius: 999px; padding: 5px 12px; font-size: 11.5px; font-weight: 700; color: #334155; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08); }
+.gi-pill.warn { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+.gi-slider { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.gi-track { position: relative; flex: 1; height: 6px; border-radius: 999px; background: #c7d2fe; }
+.gi-knob { position: absolute; left: 62%; top: -5px; width: 16px; height: 16px; border-radius: 50%; background: #2563eb; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.4); }
+.gi-slide-lbl { font-size: 11px; font-weight: 700; color: #64748b; }
+.gi-pair { display: flex; gap: 8px; }
+.gi-tile { flex: 1; background: #ffffff; border: 1px solid #dbe3ef; border-radius: 14px; padding: 12px 8px; text-align: center; font-size: 11.5px; font-weight: 700; color: #334155; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.gi-tile span { font-size: 20px; }
+.gi-phone { align-self: center; width: 120px; border: 2px solid #c7d2fe; border-radius: 18px; padding: 10px 8px; background: rgba(255, 255, 255, 0.85); }
+.gi-home { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; color: #334155; }
+.gi-app { font-size: 22px; }
+.gi-map-hint { text-align: center; font-size: 11.5px; font-weight: 600; color: #475569; }
+.gcar-body {padding: 2px 18px 0;
+      padding: 20px 22px 24px 22px !important; box-sizing: border-box !important; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;}
+.gcar-dots { display: flex; gap: 6px; justify-content: center; padding: 12px 0 4px; }
+.gcar-dot { width: 7px; height: 7px; border-radius: 999px; background: #c7d2fe; border: none; padding: 0; cursor: pointer; transition: width 0.34s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+.gcar-dot.active { width: 22px; background: #2563eb; transform: scaleY(1.12);}
+.gcar-title { font-size: 17.5px; font-weight: 800; color: #1e293b; letter-spacing: -0.01em; margin: 4px 0 8px; }
+.gcar-text { font-size: 13.5px; line-height: 1.55; color: #475569; margin: 0; }
+.gcar-nav { display: flex; gap: 10px; padding: 14px 18px calc(16px + env(safe-area-inset-bottom, 0px)); margin-top: auto; flex-shrink: 0;}
+.gcar-btn { flex: 1; height: 46px; border-radius: 999px; font-family: Manrope, sans-serif; font-size: 14.5px; font-weight: 600; cursor: pointer; transition: opacity 0.2s ease, transform 0.15s ease;
+      margin-top: 20px !important;}
+.gcar-btn-back { background: #ffffff; border: 1.5px solid #dbe3ef; color: #475569; }
+.gcar-btn-back:disabled { opacity: 0.35; cursor: default; }
+.gcar-btn-next { background: #2563eb; border: none; color: #ffffff; box-shadow: 0 8px 20px rgba(37, 99, 235, 0.32); }
+.gcar-btn-next:active { transform: scale(0.97); }
+
+
+/* == Онбординг-гид: иллюстрация стаканчиков la на 7-м слайде (v 1.048) == */
+
+.gcar-dot:active { transform: scale(0.9); }
