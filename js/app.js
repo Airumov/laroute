@@ -220,6 +220,12 @@ const els = {
   btnDemoEmpty: document.getElementById('btnDemoEmpty'),
   btnResumeRoute: document.getElementById('btnResumeRoute'),
   btnLearnerStatus: document.getElementById('btnLearnerStatus'),
+  learnerModal: document.getElementById('learnerModal'),
+  learnerModalBody: document.getElementById('learnerModalBody'),
+  learnerStatusBadge: document.getElementById('learnerStatusBadge'),
+  btnCloseLearner: document.getElementById('btnCloseLearner'),
+  btnLearnerOk: document.getElementById('btnLearnerOk'),
+  btnResetLearner: document.getElementById('btnResetLearner'),
   routeMeta: document.getElementById('routeMeta'),
   progressBanner: document.getElementById('progressBanner'),
   progressText: document.getElementById('progressText'),
@@ -3123,13 +3129,125 @@ if (els.btnResumeRoute) {
 updateResumeButton();
 
 if (els.btnLearnerStatus) {
-  els.btnLearnerStatus.addEventListener('click', () => {
-    const title = els.btnLearnerStatus.dataset.learnerTitle || els.btnLearnerStatus.title || '';
-    if (confirm(`${title}\n\nСбросить накопленную статистику скорости?`)) {
-      resetLearnerStats();
-      recalculateAnalysis();
-      renderAll();
+  els.btnLearnerStatus.addEventListener('click', openLearnerModal);
+}
+
+let __lrResetArmed = false;
+let __lrResetTimer = null;
+
+function learnerCalibrationPct(lr) {
+  if (!lr || !lr.minSamples) return 0;
+  return Math.min(100, Math.round((lr.samples / lr.minSamples) * 100));
+}
+
+function renderLearnerModal() {
+  if (!els.learnerModal || !els.learnerModalBody) return;
+  const lr = getLearnerStats();
+  const pct = learnerCalibrationPct(lr);
+  if (els.learnerStatusBadge) {
+    els.learnerStatusBadge.textContent = lr.active ? 'Активен' : `Калибровка · ${pct}%`;
+    els.learnerStatusBadge.classList.toggle('learner-badge-ok', !!lr.active);
+    els.learnerStatusBadge.classList.toggle('learner-badge-calib', !lr.active);
+  }
+  const plural = (n, one, few, many) => {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  };
+  const fmtKmh = (v) => (isFinite(v) ? `~${Math.round(v)} км/ч` : '—');
+  const deliveredOrders = state.orders.filter((o) => state.doneOrders.has(o.orderId));
+  const totalPacks = state.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const deliveredPacks = deliveredOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const deliveredQty = deliveredOrders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const deliveredStops = state.stops.filter((s) => isStopDone(s)).length;
+  const totalStops = state.stops.length;
+  const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
+  const totalOrders = state.orders.length;
+  const totalSum = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+  const deliveredSum = deliveredOrders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+  const kpiShort = lr.shortSamples > 0
+    ? { speed: fmtKmh(lr.shortSpeedKmh), samples: `${lr.shortSamples} ${plural(lr.shortSamples, 'замер', 'замера', 'замеров')}` }
+    : { speed: '—', samples: 'нет замеров' };
+  const kpiLong = lr.longSamples > 0
+    ? { speed: fmtKmh(lr.longSpeedKmh), samples: `${lr.longSamples} ${plural(lr.longSamples, 'замер', 'замера', 'замеров')}` }
+    : { speed: '—', samples: 'нет замеров' };
+  els.learnerModalBody.innerHTML = `
+    <div class="learner-progress-card">
+      <div class="learner-progress-head">
+        <span>Собрано замеров: <b>${lr.samples}</b> из <b>${lr.minSamples}</b></span>
+        <span class="learner-progress-pct">${pct}%</span>
+      </div>
+      <div class="learner-progress-track"><div class="learner-progress-fill" style="width: ${pct}%"></div></div>
+      <p class="learner-progress-note">Ассистент собирает замеры скорости на реальных переходах и уточняет время прибытия (ETA) под ваш темп: обеды и пробки отсеиваются и не портят расчёт.</p>
+    </div>
+    <div class="learner-kpis">
+      <div class="learner-kpi">
+        <div class="learner-kpi-title">Короткие перегоны</div>
+        <div class="learner-kpi-value">${kpiShort.speed}</div>
+        <div class="learner-kpi-sub">${kpiShort.samples}</div>
+        <div class="learner-kpi-hint">дворы / внутри района</div>
+      </div>
+      <div class="learner-kpi">
+        <div class="learner-kpi-title">Длинные перегоны</div>
+        <div class="learner-kpi-value">${kpiLong.speed}</div>
+        <div class="learner-kpi-sub">${kpiLong.samples}</div>
+        <div class="learner-kpi-hint">между районами</div>
+      </div>
+    </div>
+    <div class="learner-stats-card">
+      <div class="learner-stats-title">Статистика текущей смены</div>
+      <div class="learner-stats-row"><span>Доставлено точек</span><b>${deliveredStops} из ${totalStops}</b></div>
+      <div class="learner-stats-row"><span>Заказов / паков / вещей</span><b>${doneCount}/${totalOrders} · ${deliveredPacks}/${totalPacks} · ${deliveredQty}/${totalQty}</b></div>
+      <div class="learner-stats-row"><span>Доставлено на сумму</span><b>${formatMoney(deliveredSum)} из ${formatMoney(totalSum)}</b></div>
+      <div class="learner-stats-row"><span>Отсеяно пауз и выбросов</span><b>${lr.rejectedCount}</b></div>
+      <p class="learner-stats-note">Обеды и пробки отсеиваются автоматически — они не портят расчёт скорости.</p>
+    </div>
+  `;
+}
+
+function openLearnerModal() {
+  renderLearnerModal();
+  navOpenModal('learner');
+}
+
+function closeLearnerModal() {
+  navCloseModal('learner');
+  navConsumeIfModal('learner');
+}
+
+function resetLearnerModalBtn() {
+  __lrResetArmed = false;
+  if (__lrResetTimer) { clearTimeout(__lrResetTimer); __lrResetTimer = null; }
+  if (els.btnResetLearner) {
+    els.btnResetLearner.textContent = 'Сбросить обучение';
+    els.btnResetLearner.classList.remove('learner-reset-armed');
+  }
+}
+
+if (els.btnCloseLearner) els.btnCloseLearner.addEventListener('click', closeLearnerModal);
+if (els.btnLearnerOk) els.btnLearnerOk.addEventListener('click', closeLearnerModal);
+if (els.learnerModal) {
+  els.learnerModal.addEventListener('click', (e) => {
+    if (e.target === els.learnerModal) closeLearnerModal();
+  });
+}
+if (els.btnResetLearner) {
+  els.btnResetLearner.addEventListener('click', () => {
+    if (!__lrResetArmed) {
+      __lrResetArmed = true;
+      els.btnResetLearner.textContent = 'Точно сбросить?';
+      els.btnResetLearner.classList.add('learner-reset-armed');
+      if (__lrResetTimer) clearTimeout(__lrResetTimer);
+      __lrResetTimer = setTimeout(resetLearnerModalBtn, 4000);
+      return;
     }
+    resetLearnerModalBtn();
+    resetLearnerStats();
+    recalculateAnalysis();
+    renderAll();
+    renderLearnerModal();
   });
 }
 
@@ -3222,8 +3340,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.48.81',
+  version: 'v 1.49.83',
   changes: [
+    { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
     { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
   { v: 'v 1.047', icon: '💡', title: 'Подсказка про светофоры', text: 'Мягкая одноразовая подсказка: нажмите на сводку, чтобы открыть светофоры интервалов на карте' },
     { v: 'v 1.046', icon: '🌥️', title: 'Контрастный фон экранов', text: 'подложка вкладок «Маршрута», «Районов» и «Настроек» и верхняя шапка стали на пару тонов темнее — светло-пастельные карточки маршрута чётко выделяются и не сливаются; парящие капсулы интервалов и плавное растворение карточек на границах сверху и снизу сохранены' },
@@ -3232,8 +3351,7 @@ const APP_RELEASE = {
     { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
     { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
     { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' },
-    { v: 'v 1.040', icon: '⏱️', title: 'Смена интервала по клику и читаемость', text: 'верхний цветной бейдж точки открывает выбор интервала (кроме часовых); шрифты, бейджи и комментарии укрупнены — удобно читать на ходу' },
-    { v: 'v 1.039', icon: '✨', title: 'Поиск в шапке «Маршрута»', text: 'строка встала в слот «Сводки» с кнопкой очистки; убрано подёргивание карты при переключении вкладок' }
+    { v: 'v 1.040', icon: '⏱️', title: 'Смена интервала по клику и читаемость', text: 'верхний цветной бейдж точки открывает выбор интервала (кроме часовых); шрифты, бейджи и комментарии укрупнены — удобно читать на ходу' }
   ]
 };
 
@@ -3322,17 +3440,17 @@ function navSyncView(view) {
 }
 
 function navIsModalOpen(key) {
-  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : null;
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : key === 'learner' ? els.learnerModal : null;
   return !!el && !el.classList.contains('hidden');
 }
 
 function navCloseModal(key) {
-  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : null;
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : key === 'learner' ? els.learnerModal : null;
   if (el) el.classList.add('hidden');
 }
 
 function navOpenModal(key) {
-  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : null;
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : key === 'learner' ? els.learnerModal : null;
   if (!el) return;
   el.classList.remove('hidden');
   navPush(`modal:${key}`);
@@ -3356,6 +3474,11 @@ function handleAppBack() {
 
   const view = navViewOfState();
   // Шаг 1: открыта модалка/шторка — закрыть её
+  if (navIsModalOpen('learner')) {
+    navCloseModal('learner');
+    navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
+    return;
+  }
   if (navIsModalOpen('guide')) {
     navCloseModal('guide');
     navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
