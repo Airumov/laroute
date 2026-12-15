@@ -4531,15 +4531,16 @@ button, input, select, textarea {
 
 .dump-btn {
   display: inline-block;
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 1.2;
   font-weight: 700;
   color: var(--text-muted);
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 3px 10px;
+  padding: 2px 8px;
   margin-left: 8px;
-  vertical-align: middle;
+  vertical-align: baseline;
   white-space: nowrap;
 }
 
