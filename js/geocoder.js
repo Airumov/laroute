@@ -29,7 +29,7 @@ const DELIVERY_ZONE_POLYGON = [
   [58.130, 56.285]
 ];
 
-function isPointInDeliveryZone(lat, lng) {
+export function isPointInDeliveryZone(lat, lng) {
   let inside = false;
   for (let i = 0, j = DELIVERY_ZONE_POLYGON.length - 1; i < DELIVERY_ZONE_POLYGON.length; j = i++) {
     const [yi, xi] = DELIVERY_ZONE_POLYGON[i];
@@ -520,6 +520,7 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
       stop.lat = manual.lat;
       stop.lng = manual.lng;
       stop.geocodeStatus = 'manual';
+      stop.geoSrc = 'manual';
       if (onStopGeocoded) onStopGeocoded(stop);
       continue;
     }
@@ -528,6 +529,7 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
       stop.lat = cached.lat;
       stop.lng = cached.lng;
       stop.geocodeStatus = cached.approx ? 'approx' : 'cached';
+      stop.geoSrc = 'cache';
       if (onStopGeocoded) onStopGeocoded(stop);
     } else {
       pending.push(stop);
@@ -588,9 +590,10 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
     if (!coords) {
       try {
         coords = await fetchArcGis(houseQuery, cityCenter, streetTokens, housePart, stopCity, signal);
+        if (coords) coords.geoFrom = 'arcgis';
         if (!coords && streetQuery !== houseQuery) {
           coords = await fetchArcGis(streetQuery, cityCenter, streetTokens, '', stopCity, signal);
-          if (coords) coords.isExact = false;
+          if (coords) { coords.isExact = false; coords.geoFrom = 'arcgis'; }
         }
       } catch {
         // fallback to Nominatim below
@@ -601,10 +604,11 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
     if (!coords && !signal?.aborted) {
       try {
         coords = await fetchNominatim(houseQuery, cityCenter, streetTokens, stopCity, signal);
+        if (coords) coords.geoFrom = 'nominatim';
         if (!coords && streetQuery !== houseQuery) {
           await sleep(1200);
           coords = await fetchNominatim(streetQuery, cityCenter, streetTokens, stopCity, signal);
-          if (coords) coords.isExact = false;
+          if (coords) { coords.isExact = false; coords.geoFrom = 'nominatim'; }
         }
       } catch {
         // fallback to local street center below
@@ -623,10 +627,12 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
       stop.lat = coords.lat;
       stop.lng = coords.lng;
       stop.geocodeStatus = coords.isExact ? 'exact' : 'approx';
+      stop.geoSrc = coords.geoFrom || (usedLocalDirect || coords === localStreetFallback ? 'local_db' : 'unknown');
       cache[stop.normAddress] = { lat: coords.lat, lng: coords.lng, approx: !coords.isExact };
       saveJson(CACHE_KEY, cache);
     } else {
       stop.geocodeStatus = 'failed';
+      stop.geoSrc = 'failed';
     }
 
     if (onStopGeocoded) onStopGeocoded(stop);

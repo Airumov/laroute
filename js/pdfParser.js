@@ -201,6 +201,8 @@ export async function parseRoutePdf(file) {
   const orders = [];
   let currentOrder = null;
   let pendingTop = { address: '', client: '', comment: '' };
+  let unparsedCount = 0;
+  const warnings = [];
 
   const pagesLines = [];
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
@@ -316,6 +318,9 @@ export async function parseRoutePdf(file) {
             currentOrder.interval = cells.interval.trim();
           }
         }
+      } else {
+        unparsedCount += 1;
+        if (warnings.length < 20) warnings.push('строка без заказа: ' + joined.slice(0, 80));
       }
     }
   }
@@ -327,6 +332,9 @@ export async function parseRoutePdf(file) {
     order.client = order.client.replace(/\s+/g, ' ').trim();
     order.interval = order.interval.replace(/\s*-\s*/, ' - ');
   }
+
+  meta.unparsedCount = unparsedCount;
+  meta.warnings = warnings;
 
   return { meta, orders };
 }

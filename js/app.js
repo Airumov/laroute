@@ -1,5 +1,5 @@
 import { parseRoutePdf } from './pdfParser.js';
-import { geocodeStops, geocodeSingleAddress, setManualCoords, detectMainCity } from './geocoder.js';
+import { geocodeStops, geocodeSingleAddress, setManualCoords, detectMainCity, isPointInDeliveryZone } from './geocoder.js';
 import {
   buildIntervalColorMap,
   groupOrdersIntoStops,
@@ -390,6 +390,7 @@ async function updateRoadRoute() {
   const res = await fetchRoadRoute(waypoints);
   state.osrmLoading = false;
   state.osrmRoute = res;
+  if (res && Number.isFinite(res.distanceKm)) mileagePlanOsrmUpdate(res.distanceKm);
   renderMap();
   renderAnalytics();
 }
@@ -3227,8 +3228,8 @@ function buildDumpSlice() {
   const totalStopsCount = state.stops.filter((s) => !isStopCancelled(s)).length;
   lines.push('=== 1. Пробег и топливо (план и факт) ===');
   lines.push('Параметры авто: расход ' + cfg.consumption + ' л/100 км, цена ' + cfg.price + ' ₽/л');
-  lines.push('План: ' + planKm.toFixed(1).replace('.', ',') + ' км · ' + formatMoney(planRub));
-  lines.push('Факт: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + formatMoney(factRub));
+  lines.push('План: ' + planKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(planRub).toLocaleString('ru-RU') + ' ₽');
+  lines.push('Факт: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(factRub).toLocaleString('ru-RU') + ' ₽');
   lines.push('Заказы: выполнено ' + doneCount + ' из ' + state.orders.length);
   lines.push('Точки: закрыто ' + doneStopsCount + ' из ' + totalStopsCount);
   lines.push('');
@@ -3300,7 +3301,131 @@ function buildDumpSlice() {
       lines.push(raw);
     }
   }
+  // Секция 4 — геокодирование и выбросы по радиусу
+  const an = state.analysis || {};
+  const cityCenters = (() => {
+    try {
+      const cc = JSON.parse(localStorage.getItem('routemap_city_bounds_v3') || '{}');
+      return Object.keys(cc).map((k) => ({ name: k, lat: cc[k].lat, lng: cc[k].lng })).filter((c) => c.lat != null);
+    } catch (e) { return []; }
+  })();
+  const geoSummary = { ungeo: 0, outlier: 0, atWarehouse: 0, atCityCenter: 0, dupCoord: 0, outsideZone: 0 };
+  const evalStop = (s) => {
+    const idx = s.recommendedIndex != null ? s.recommendedIndex : '—';
+    const addr = String(s.normAddress || s.address || '(адрес не определён)');
+    if (s.lat == null || s.lng == null) {
+      geoSummary.ungeo++;
+      return { susp: true, line: '[' + idx + '] lat=? lng=? · src=' + (s.geoSrc || 'unknown') + ' · ' + addr + ' · НЕ ГЕОКОДИРОВАН' };
+    }
+    const src = s.geoSrc || 'unknown';
+    const dw = s.distFromWarehouseKm != null ? Number(s.distFromWarehouseKm).toFixed(1) : '—';
+    const dc = s.distFromCenterKm != null ? Number(s.distFromCenterKm).toFixed(1) : '—';
+    const dn = s.nearestNeighborKm != null ? Number(s.nearestNeighborKm).toFixed(2) : '—';
+    const notes = [];
+    if (s.isOutlier) { notes.push('выброс (порог ' + state.outlierThresholdKm + ' км)'); geoSummary.outlier++; }
+    if (s.distFromWarehouseKm != null && s.distFromWarehouseKm <= 0.08) { notes.push('совпала со складом'); geoSummary.atWarehouse++; }
+    let z = null;
+    try { z = isPointInDeliveryZone(Number(s.lat), Number(s.lng)); } catch (e) { z = null; }
+    if (z === false) { notes.push('вне зоны доставки'); geoSummary.outsideZone++; }
+    for (const c of cityCenters) {
+      if (mileageHaversineKm(Number(s.lat), Number(s.lng), c.lat, c.lng) <= 0.3) { notes.push('совпал с центром города ' + c.name); geoSummary.atCityCenter++; break; }
+    }
+    if (s.nearestNeighborKm === 0) { notes.push('дубликат координат (сосед 0 км)'); geoSummary.dupCoord++; }
+    const shortAddr = addr.length > 70 ? addr.slice(0, 70) + '…' : addr;
+    return { susp: notes.length > 0, line: '[' + idx + '] lat=' + Number(s.lat).toFixed(5) + ' lng=' + Number(s.lng).toFixed(5) + ' · src=' + src + ' · до склада ' + dw + ' км · от центра ' + dc + ' км · сосед ' + dn + ' км · ' + (notes.length ? notes.join(' · ') : 'ок') + ' · ' + shortAddr };
+  };
+  const suspLines = [];
+  const okLines = [];
+  for (const s of state.stops) {
+    const r = evalStop(s);
+    if (r.susp) suspLines.push(r.line);
+    else if (okLines.length < 40) okLines.push(r.line);
+  }
+  lines.push('=== 4. Геокодирование и выбросы по радиусу ===');
+  lines.push('Порог выбросов: ' + state.outlierThresholdKm + ' км · склад: ' + (state.warehouse ? (Number(state.warehouse.lat).toFixed(5) + ',' + Number(state.warehouse.lng).toFixed(5)) : 'не задан') + (state.warehouseAutoSet ? ' (авто)' : ''));
+  lines.push('Геокодировано: ' + (an.geocodedCount != null ? an.geocodedCount : '—') + ' · выбросов: ' + (an.outliersCount != null ? an.outliersCount : '—') + ' · маршрут: ' + Number(an.totalRouteKm || 0).toFixed(1) + ' км · первая точка: ' + Number(an.firstStopKm || 0).toFixed(1) + ' км · возврат: ' + Number(an.returnKm || 0).toFixed(1) + ' км');
+  lines.push('Центры городов в кэше: ' + (cityCenters.length ? cityCenters.map((c) => c.name).join(', ') : '—'));
+  lines.push('Итог: точек ' + state.stops.length + ' · не геокодировано ' + geoSummary.ungeo + ' · выбросов ' + geoSummary.outlier + ' · совпадений со складом ' + geoSummary.atWarehouse + ' · с центром города ' + geoSummary.atCityCenter + ' · дубликатов координат ' + geoSummary.dupCoord + ' · вне зоны доставки ' + geoSummary.outsideZone);
+  if (suspLines.length) {
+    lines.push('Подозрительные точки:');
+    for (const l of suspLines) lines.push('  ' + l);
+  }
+  if (okLines.length) {
+    lines.push('Нормальные точки (до 40):');
+    for (const l of okLines) lines.push('  ' + l);
+    const hidden = state.stops.length - suspLines.length - okLines.length;
+    if (hidden > 0) lines.push('  ... и ещё ' + hidden + ' нормальных точек без подробностей');
+  }
   lines.push('');
+
+  // Секция 5 — парсинг, интервалы и OSRM
+  lines.push('=== 5. Парсинг, интервалы и OSRM ===');
+  const meta = state.meta;
+  if (meta) {
+    lines.push('meta: ' + JSON.stringify(meta, (k, v) => (Array.isArray(v) ? '[ ' + v.length + ' эл. ]' : v)).slice(0, 400));
+    lines.push('Заказов загружено: ' + state.orders.length + ' · нераспознанных строк парсером: ' + (meta.unparsedCount != null ? meta.unparsedCount : '—'));
+    if (Array.isArray(meta.warnings) && meta.warnings.length) {
+      lines.push('Предупреждения парсера:');
+      for (const w of meta.warnings.slice(0, 20)) lines.push('  - ' + String(w).slice(0, 120));
+    }
+  } else {
+    lines.push('meta: — (маршрут не загружен)');
+  }
+  const ivCount = {};
+  const ivBad = [];
+  const ivLong = [];
+  for (const s of state.stops) {
+    const raw = s.primaryInterval || (s.orders[0] && s.orders[0].interval) || 'Не указан';
+    ivCount[raw] = (ivCount[raw] || 0) + 1;
+    if (raw === 'Не указан') continue;
+    const looksParsed = /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/.test(raw);
+    const parsed = parseIntervalMinutes(raw);
+    const idx = s.recommendedIndex != null ? s.recommendedIndex : '—';
+    const addr = String(s.normAddress || '').slice(0, 70);
+    if (!looksParsed) ivBad.push('  [' + idx + '] "' + raw + '" → применён дефолт 09:00–21:00 · ' + addr);
+    if (parsed.duration > 120) ivLong.push('  [' + idx + '] "' + raw + '" — длительность ' + parsed.duration + ' мин (больше HOUR_WINDOW_MAX 120) · ' + addr);
+  }
+  lines.push('Интервалы (точек в каждом): ' + (Object.keys(ivCount).length ? Object.keys(ivCount).sort().map((k) => '"' + k + '": ' + ivCount[k]).join(', ') : '—'));
+  for (const l of ivBad) lines.push(l);
+  for (const l of ivLong) lines.push(l);
+  let ivOverrides = 0;
+  try { ivOverrides = Object.keys(JSON.parse(localStorage.getItem('routemap_interval_overrides_v1') || '{}')).length; } catch (e) { /* ignore */ }
+  lines.push('Ручных правок интервалов: ' + ivOverrides);
+  lines.push('Тайминг: опозданий ' + (an.lateStopsCount != null ? an.lateStopsCount : '—') + ' · мин. запас ' + (an.minSlackMin != null ? an.minSlackMin : '—') + ' мин · окончание ~' + (an.estimatedFinishMinutes != null ? formatMinutesAsTime(an.estimatedFinishMinutes) : '—') + ' · сервис: ' + state.serviceMinPerOrder + ' мин/заказ · смена с ' + formatMinutesAsTime(state.shiftStartMin));
+  const citySpeed = an.citySpeedKmh != null ? an.citySpeedKmh : 25;
+  lines.push('Скорость города: ' + citySpeed + ' км/ч (по умолчанию 25, если расчёт не задал иную)');
+  if (state.osrmRoute && state.osrmRoute.distanceKm != null) {
+    const ratio = an.totalRouteKm ? state.osrmRoute.distanceKm / an.totalRouteKm : null;
+    lines.push('OSRM: ' + Number(state.osrmRoute.distanceKm).toFixed(1) + ' км · ' + state.osrmRoute.durationMin + ' мин' + (ratio ? ' · дорожный коэффициент ' + ratio.toFixed(2) + ' к прямой' : ''));
+  } else {
+    lines.push('OSRM: недоступен — фолбэк по прямой (haversine)');
+  }
+  lines.push('');
+
+  // Секция 6 — система и состояние кэша
+  lines.push('=== 6. Система и состояние кэша ===');
+  lines.push('Версия: ' + APP_RELEASE.version + ' · день: ' + getLocalDayKey() + ' · режим: ' + state.workMode + (state.isDemoRoute ? ' (демо-маршрут)' : '') + ' · склад авто: ' + (state.warehouseAutoSet ? 'да' : 'нет') + ' · геокод прерван: ' + (state.geocodeAbort ? 'есть' : '—'));
+  lines.push('Устройство: ' + String(navigator.userAgent || '').slice(0, 120));
+  let tz = '—';
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '—'; } catch (e) { /* ignore */ }
+  lines.push('Язык: ' + (navigator.language || '—') + ' · пояс: ' + tz + ' · online: ' + (navigator.onLine ? 'да' : 'нет') + ' · вьюпорт: ' + window.innerWidth + '×' + window.innerHeight);
+  lines.push('Ключи localStorage (имя · размер):');
+  const geoKeyNames = { routemap_geo_cache_v16: true, routemap_manual_geo_v1: true, routemap_city_bounds_v3: true };
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    const v = String(localStorage.getItem(k) || '');
+    if (geoKeyNames[k]) {
+      let cnt = '—';
+      try { cnt = String(Object.keys(JSON.parse(v)).length); } catch (e) { /* ignore */ }
+      lines.push('  ' + k + ' · записей ' + cnt + ' · ' + Math.max(1, Math.round(v.length / 1024)) + ' КБ');
+    } else if (/learner/i.test(k) && !/geo/i.test(k)) {
+      lines.push('  ' + k + ' · ' + v.length + ' симв. (полный дамп — в секции 3)');
+    } else {
+      lines.push('  ' + k + ' · ' + v.length + ' симв.');
+    }
+  }
+  lines.push('');
+
   lines.push('=== Конец среза ===');
   return lines.join('\n');
 }
@@ -3388,61 +3513,129 @@ function mileageHaversineKm(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+// ---------- v 1.050.87: фиксация Плана на смену (laroute_mileage_plan_v1) ----------
+const MILEAGE_PLAN_KEY = 'laroute_mileage_plan_v1';
+
+function mileagePlanLoad() {
+  try {
+    const p = JSON.parse(localStorage.getItem(MILEAGE_PLAN_KEY) || 'null');
+    return p && typeof p === 'object' && Number.isFinite(p.planKm) ? p : null;
+  } catch (e) { return null; }
+}
+
+function mileagePlanSave(plan) {
+  try { localStorage.setItem(MILEAGE_PLAN_KEY, JSON.stringify(plan)); } catch (e) { /* ignore */ }
+}
+
+// Фиксация плана один раз на сигнатуру маршрута (дата + смена/маршрут из шапки PDF).
+// До первого успешного OSRM хранится фолбэк state.analysis.totalRouteKm;
+// после первого OSRM запись помечается osrmDone и больше не меняется до нового PDF.
+function mileagePlanEnsure() {
+  const sig = state.meta ? getRouteProgressKey(state.meta) : null;
+  if (!sig) return;
+  const p = mileagePlanLoad();
+  if (p && p.sig === sig) return;
+  const osrmKm = state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm) ? state.osrmRoute.distanceKm : null;
+  const km = osrmKm != null ? osrmKm
+    : ((state.analysis && Number.isFinite(state.analysis.totalRouteKm)) ? state.analysis.totalRouteKm : 0);
+  mileagePlanSave({ sig, planKm: km, osrmDone: osrmKm != null });
+}
+
+// Одноразовое уточнение плана дорожным пробегом OSRM (osrmDone: false -> true).
+function mileagePlanOsrmUpdate(distanceKm) {
+  const sig = state.meta ? getRouteProgressKey(state.meta) : null;
+  if (!sig || !Number.isFinite(distanceKm)) return;
+  const p = mileagePlanLoad();
+  if (p && p.sig === sig && p.osrmDone) return;
+  mileagePlanSave({ sig, planKm: distanceKm, osrmDone: true });
+}
+
+function mileagePlanLocked() {
+  const sig = state.meta ? getRouteProgressKey(state.meta) : null;
+  if (!sig) return null;
+  const p = mileagePlanLoad();
+  return p && p.sig === sig && Number.isFinite(p.planKm) ? p : null;
+}
+
 function mileagePlanKm() {
+  const locked = mileagePlanLocked();
+  if (locked) return locked.planKm;
   if (state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm)) return state.osrmRoute.distanceKm;
   if (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) return state.analysis.totalRouteKm;
   return 0;
 }
 
-// Факт: сумма пройденных сегментов от склада до последней выполненной точки
-// в рекомендованном порядке маршрута. Считается функционально по текущему
-// состоянию, поэтому откат статуса заказа пересчитывает пробег корректно,
-// а загрузка нового маршрута или его очистка обнуляют факт без отдельного сброса.
+// Дорожный коэффициент OSRM: отношение дорожного пробега к сумме прямых перегонов.
+function mileageRoadFactor() {
+  const osrm = state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm) ? state.osrmRoute.distanceKm : null;
+  const straight = (state.analysis && Number.isFinite(state.analysis.totalRouteKm) && state.analysis.totalRouteKm > 0)
+    ? state.analysis.totalRouteKm : null;
+  if (osrm == null || straight == null) return 1.35;
+  return Math.min(2.2, Math.max(1.0, osrm / straight));
+}
+
+// Факт (v 1.050.87): реальная цепочка закрытых точек — склад -> 1-я закрытая ->
+// -> 2-я закрытая и т.д. — в хронологическом порядке закрытия из laroute_done_at_v1
+// (при отсутствии меток — в порядке recommendedIndex). Складываются межточечные
+// перегоны (а не от склада до каждой точки), затем сумма умножается на дорожный
+// коэффициент OSRM, чтобы факт и план были в одних единицах и сопоставимы.
+// Откат статуса заказа пересчитывает цепочку корректно; при полном закрытии
+// маршрута и включённом возврате добавляется перегон на склад.
 function mileageFactKm() {
   if (!state.stops.length) return 0;
-  const ordered = state.stops
-    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s))
-    .slice()
-    .sort((a, b) => {
-      const ra = a.recommendedIndex != null ? a.recommendedIndex : Infinity;
-      const rb = b.recommendedIndex != null ? b.recommendedIndex : Infinity;
-      return ra - rb;
+  const doneMap = loadDoneAtMap();
+  const closed = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s) && isStopDone(s))
+    .map((s) => {
+      const ts = (s.orders || []).map((o) => doneMap[o.orderId]).filter((t) => Number.isFinite(t));
+      return { stop: s, at: ts.length ? Math.min(...ts) : null };
     });
-  let lastDoneIdx = -1;
-  for (let i = 0; i < ordered.length; i++) {
-    if (isStopDone(ordered[i])) lastDoneIdx = i;
-  }
-  if (lastDoneIdx < 0) return 0;
+  if (!closed.length) return 0;
+  closed.sort((a, b) => {
+    if (a.at != null && b.at != null) return a.at - b.at;
+    if (a.at != null) return -1;
+    if (b.at != null) return 1;
+    const ra = a.stop.recommendedIndex != null ? a.stop.recommendedIndex : Infinity;
+    const rb = b.stop.recommendedIndex != null ? b.stop.recommendedIndex : Infinity;
+    return ra - rb;
+  });
   let prev = (state.warehouse && state.warehouse.lat != null && state.warehouse.lng != null)
     ? { lat: state.warehouse.lat, lng: state.warehouse.lng }
     : null;
   let total = 0;
-  for (let i = 0; i <= lastDoneIdx; i++) {
-    const p = { lat: ordered[i].lat, lng: ordered[i].lng };
+  for (const c of closed) {
+    const p = { lat: c.stop.lat, lng: c.stop.lng };
     if (prev) total += mileageHaversineKm(prev, p);
     prev = p;
   }
-  return total;
+  const openLeft = state.stops.filter((s) => !isStopCancelled(s)).length - closed.length;
+  if (state.returnToWarehouse && prev && openLeft === 0 &&
+      state.warehouse && state.warehouse.lat != null && state.warehouse.lng != null) {
+    total += mileageHaversineKm(prev, { lat: state.warehouse.lat, lng: state.warehouse.lng });
+  }
+  return total * mileageRoadFactor();
 }
 
 function renderMileageCard() {
   const card = document.getElementById('mileageCard');
   if (!card) return;
   const cfg = mileageLoadCfg();
+  mileagePlanEnsure();
   const noRoute = !state.meta;
   const planKm = noRoute ? 0 : mileagePlanKm();
   const factKm = noRoute ? 0 : mileageFactKm();
-  const planRub = (planKm / 100) * cfg.consumption * cfg.price;
-  const factRub = (factKm / 100) * cfg.consumption * cfg.price;
+  const planRub = Math.round((planKm / 100) * cfg.consumption * cfg.price);
+  const factRub = Math.round((factKm / 100) * cfg.consumption * cfg.price);
   const fmtKm = (v, unknown) => unknown ? '—' : `${v.toFixed(1).replace('.', ',')} км`;
+  const fmtRub = (v) => `${v.toLocaleString('ru-RU')} ₽`;
   const elPlanKm = document.getElementById('mileagePlanKm');
   const elPlanRub = document.getElementById('mileagePlanRub');
   const elFactKm = document.getElementById('mileageFactKm');
   const elFactRub = document.getElementById('mileageFactRub');
   if (elPlanKm) elPlanKm.textContent = fmtKm(planKm, noRoute);
-  if (elPlanRub) elPlanRub.textContent = formatMoney(planRub);
+  if (elPlanRub) elPlanRub.textContent = fmtRub(planRub);
   if (elFactKm) elFactKm.textContent = fmtKm(factKm, noRoute);
-  if (elFactRub) elFactRub.textContent = formatMoney(factRub);
+  if (elFactRub) elFactRub.textContent = fmtRub(factRub);
   const cIn = document.getElementById('mileageConsumption');
   const pIn = document.getElementById('mileagePrice');
   if (cIn && document.activeElement !== cIn) cIn.value = cfg.consumption;
@@ -3658,7 +3851,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.50.85',
+  version: 'v 1.50.87',
   changes: [
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
