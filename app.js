@@ -1,0 +1,4355 @@
+import { parseRoutePdf } from './pdfParser.js';
+import { geocodeStops, geocodeSingleAddress, setManualCoords, detectMainCity } from './geocoder.js';
+import {
+  buildIntervalColorMap,
+  groupOrdersIntoStops,
+  recomputeStopMetrics,
+  analyzeOutliersAndRoute,
+  parseIntervalMinutes,
+  formatMinutesAsTime,
+  matchPvzPoint
+} from './routeAnalyzer.js';
+import { fetchRoadRoute } from './osrmRouter.js';
+import { DEMO_ROUTE_DATA } from './demoData.js';
+import {
+  getLearnedSpeedKmh,
+  getLearnerStats,
+  recordFieldDelivery,
+  resetLearnerStats
+} from './routeLearner.js';
+import {
+  getReschedulePhoneHashes,
+  matchStopRescheduleClient,
+  matchOrderReschedulePhone
+} from './rescheduleClients.js';
+
+// ---------- SVG-иконки: единый линейный набор (stroke, currentColor) ----------
+const IC_PATHS = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  trash: '<path d="M4 7h16M10 7V5.5A1.5 1.5 0 0111.5 4h1A1.5 1.5 0 0114 5.5V7M6.5 7l1 12.5h9L17.5 7M10.5 10.5v6M13.5 10.5v6"/>',
+  undo: '<path d="M9 14l-4.2-4.2L9 5.6M5.2 9.8H13a6 6 0 016 6V17"/>',
+  compass: '<circle cx="12" cy="12" r="8.6"/><path d="M15.3 8.7l-1.9 4.7-4.7 1.9 1.9-4.7z"/>',
+  ruler: '<path d="M3.8 14.2L14.2 3.8l6 6L9.8 20.2zM8 10.2l1.8 1.8M11 7.2l1.8 1.8"/>',
+  pin: '<path d="M12 21s-6.4-5.1-6.4-9.9A6.4 6.4 0 0112 4.6a6.4 6.4 0 016.4 6.5c0 4.8-6.4 9.9-6.4 9.9z"/><circle cx="12" cy="11" r="2.1"/>',
+  box: '<path d="M4 8l8-4.2L20 8v8l-8 4.2L4 16zM4 8l8 4.2L20 8M12 12.2v8"/>',
+  warn: '<path d="M12 4.2L2.8 19.6h18.4L12 4.2zM12 10v4.2M12 16.9v.4"/>',
+  alert: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v4.8M12 16v.4"/>',
+  question: '<circle cx="12" cy="12" r="8.6"/><path d="M9.9 9.5a2.3 2.3 0 112.6 2.4c-.5.2-.9.6-.9 1.3M12 16.2v.3"/>',
+  repeat: '<path d="M17 2.5l3.5 3.5L17 9.5M20.5 6H9.5a5.5 5.5 0 00-5.5 5.5M7 21.5L3.5 18 7 14.5M3.5 18h11a5.5 5.5 0 005.5-5.5"/>',
+  chat: '<path d="M20.5 11.5a8 8 0 01-11.4 7.2L4 20l1.3-4.1A8 8 0 1120.5 11.5z"/>',
+  phone: '<path d="M5.2 4.2h3.4l1.4 3.8-2 1.6a11.5 11.5 0 006.4 6.4l1.6-2 3.8 1.4v3.4a1.4 1.4 0 01-1.6 1.4A15.9 15.9 0 013.8 5.8a1.4 1.4 0 011.4-1.6z"/>',
+  warehouse: '<path d="M3.5 20.5V9.2l8.5-4.7 8.5 4.7v11.3M8.5 20.5v-5.6h7v5.6M8.5 14.9h7"/>',
+  flag: '<path d="M5.5 21V4.5M5.5 4.5h11.5l-2.4 3.8 2.4 3.8H5.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.5V12l3.4 2"/>',
+  refresh: '<path d="M19.8 11.2A8 8 0 103.9 12.6M20.5 4.5v6.7h-6.7"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5.5 14.5V6.2A1.7 1.7 0 017.2 4.5h8.3"/>',
+  truck: '<path d="M2.5 7.5H13v8.5H2.5zM13 10.5h3.8l3.7 3.3v2.2H13M6.8 19a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4zM17.3 19a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4z"/>',
+  clipboard: '<rect x="6" y="5" width="12" height="15.5" rx="2"/><path d="M9.5 5a2 2 0 012-2h1a2 2 0 012 2M9.5 10h5M9.5 13.5h5M9.5 17h3"/>',
+  bolt: '<path d="M13.2 3L5.5 13.6h5.1L9.8 21l7.7-10.6h-5.1z"/>',
+  video: '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10.6l5.5-3v8.8l-5.5-3"/>',
+  users: '<circle cx="9" cy="8.6" r="3.1"/><path d="M3.8 20a5.4 5.4 0 0110.4 0M15.3 6.2a3.1 3.1 0 010 4.9M16.8 20h3.4a5 5 0 00-3.8-4.7"/>',
+  heart: '<path d="M12 20.2S4.7 15.7 3 11.4A5.1 5.1 0 0112 6.9a5.1 5.1 0 019 4.5c-1.7 4.3-9 8.8-9 8.8z"/>',
+  doc: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9.5 12h5M9.5 16h5"/>',
+  eye: '<path d="M2.8 12S6.2 6 12 6s9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6z"/><circle cx="12" cy="12" r="2.7"/>',
+  book: '<path d="M4 5.5A2.5 2.5 0 016.5 3H20v14.5H6.5A2.5 2.5 0 004 20zM4 18.5V20M8 7.5h8"/>',
+  play: '<path d="M8.5 5.8l9.5 6.2-9.5 6.2z"/>',
+  point: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
+  edit: '<path d="M4.5 19.5l4.2-.9 9.4-9.4a2.1 2.1 0 00-3-3l-9.4 9.4zM14 6.6l2.9 2.9"/>',
+  search: '<circle cx="11" cy="11" r="6.3"/><path d="M15.8 15.8l4.4 4.4"/>',
+  chart: '<path d="M5 20v-6M10 20V8M15 20v-9M20 20v-4"/>'
+};
+const ic = (name, cls = 'ic') =>
+  `<svg class="${cls}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC_PATHS[name] || ''}</svg>`;
+// ---------- конец SVG-иконки ----------
+
+const DONE_STORAGE_KEY = 'routemap_done_orders_v1';
+const REMOVED_STORAGE_KEY = 'routemap_removed_orders_v1';
+const DAILY_SESSION_KEY = 'routemap_daily_session_v1';
+const WAREHOUSE_STORAGE_KEY = 'routemap_warehouse_v1';
+const PVZ_STORAGE_KEY = 'routemap_pvz_visible_v1';
+const SMART_GPS_STORAGE_KEY = 'routemap_smart_gps_v1';
+const SMART_GPS_HIDDEN_KEY = 'routemap_gps_hidden_v1';
+const MAGNETIC_STORAGE_KEY = 'routemap_magnetic_focus_v1';
+const SWAP_STORAGE_KEY = 'routemap_swap_detector_v1';
+function loadMagneticFocusEnabled() {
+  try {
+    return localStorage.getItem(MAGNETIC_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+const TELEMOST_URL = 'https://telemost.360.yandex.ru/join#e764e875-871e-4332-8ed4-59fa686af5e1';
+const DEFAULT_WAREHOUSE = {
+  address: 'Пермь, улица Чкалова, 7к',
+  lat: 57.9847,
+  lng: 56.2666
+};
+
+// Склады (утренний выезд / вечерний возврат) по городам: подставляются
+// автоматически при загрузке маршрутника. Координаты взяты из локальных
+// баз адресов — подстановка мгновенная и работает офлайн.
+const WAREHOUSE_NNOVGOROD = { address: 'Нижний Новгород, улица Народная, 41д к1', lat: 56.33275, lng: 43.91947 };
+const CITY_WAREHOUSES = {
+  'пермь': { address: 'Пермь, улица Чкалова, 7к', lat: 57.9847, lng: 56.2666 },
+  'уфа': { address: 'Уфа, улица Коралловая, 27', lat: 54.76979, lng: 55.95204 },
+  'челябинск': { address: 'Челябинск, улица Карла Маркса, 131', lat: 55.16495, lng: 61.39424 },
+  'казань': { address: 'Казань, Горьковское шоссе, 53г, корп. 5', lat: 55.82506, lng: 49.01906 },
+  'екатеринбург': { address: 'Екатеринбург, улица Совхозная, 16', lat: 56.91007, lng: 60.62875 },
+  'самара': { address: 'Самара, улица Авроры, 110 к1', lat: 53.19394, lng: 50.19017 },
+  'нижний новгород': WAREHOUSE_NNOVGOROD,
+  'н. новгород': WAREHOUSE_NNOVGOROD
+};
+
+function loadWarehouse() {
+  try {
+    const raw = localStorage.getItem(WAREHOUSE_STORAGE_KEY);
+    if (raw === null) return { ...DEFAULT_WAREHOUSE };
+    return JSON.parse(raw);
+  } catch {
+    return { ...DEFAULT_WAREHOUSE };
+  }
+}
+
+function saveWarehouse(wh) {
+  try {
+    if (wh) {
+      localStorage.setItem(WAREHOUSE_STORAGE_KEY, JSON.stringify(wh));
+    } else {
+      localStorage.removeItem(WAREHOUSE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/** Подставляет склад выезда по определенному городу маршрутника. */
+function applyCityWarehouse(stops) {
+  try {
+    if (!Array.isArray(stops) || !stops.length) return;
+    const city = detectMainCity(stops);
+    if (!city) return;
+    const key = city.toLowerCase().replace(/ё/g, 'е').replace(/^(городской округ|город|гор|г)\s+/, '').trim();
+    const wh = CITY_WAREHOUSES[key];
+    if (!wh) return;
+    const current = (state.warehouse?.address || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const target = wh.address.trim().toLowerCase().replace(/ё/g, 'е');
+    if (current === target) return;
+    state.warehouse = { ...wh };
+    state.warehouseAutoSet = true;
+    saveWarehouse(state.warehouse);
+    console.log(`[laRoute] Город ${city}: склад выезда установлен автоматически: ${wh.address}`);
+  } catch {
+    // автоподстановка склада не критична
+  }
+}
+
+function loadSmartGpsEnabled() {
+  try {
+    return localStorage.getItem(SMART_GPS_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadGpsHiddenStops() {
+  try {
+    const arr = JSON.parse(sessionStorage.getItem(SMART_GPS_HIDDEN_KEY) || '[]');
+    return Array.isArray(arr) ? new Set(arr) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+const state = {
+  isRouteLoading: false,
+  meta: null,
+  orders: [],
+  stops: [],
+  intervalColors: {},
+  analysis: { center: null, totalRouteKm: 0, firstStopKm: 0, returnKm: 0, outliersCount: 0, geocodedCount: 0, logisticsTips: [] },
+  activeTab: 'map',
+  activeFilter: 'all', // 'all' | 'outlier' | 'priority' | 'undone'
+  selectedIntervals: new Set(),
+  searchQuery: '',
+  sortBy: 'recommended',
+  showRouteLine: false,
+  outlierThresholdKm: 7.0,
+  serviceMinPerOrder: 10,
+  shiftStartMin: 9 * 60,
+  warehouse: loadWarehouse(),
+  warehouseAutoSet: false,
+  returnToWarehouse: false,
+  pickingStopId: null,
+  openPopupStopId: null,
+  osrmRoute: null,
+  osrmLoading: false,
+  lastDelivered: null,
+  workMode: 'planning', // 'planning' | 'delivery'
+  reschedulePhoneHashes: getReschedulePhoneHashes(), // хеши телефонов, часто переносящих заказы
+  isDemoRoute: false,
+  doneOrders: loadDoneOrders(),
+  removedOrders: loadRemovedOrders(),
+  showPvz: loadPvzVisible(), // тумблер слоя ПВЗ (по умолчанию включён)
+  swapDetector: loadSwapDetector(), // детектор риска подмен — включён по умолчанию (v1.043)
+  smartGps: loadSmartGpsEnabled(), // умная подсказка GPS — выключена по умолчанию (BETA)
+  magneticFocus: loadMagneticFocusEnabled(), // магнитный фокус у подъезда — выключен по умолчанию (BETA)
+  magneticTarget: null, // ближайшая активная точка в радиусе 50 м: { id, distanceM }
+  gpsHiddenStops: loadGpsHiddenStops(), // скрытые подсказки GPS — на текущую сессию/маршрут
+  pvzPoints: [], // справочный слой ПВЗ (Пермь)
+  cancelledOrders: new Set(),
+  geocodeAbort: null
+};
+
+// v1.041-fix: GPS-опции взаимоисключающие — если после старого обновления включены обе,
+// оставляем всплывающую подсказку GPS, магнитный фокус выключаем
+if (state.smartGps && state.magneticFocus) {
+  state.magneticFocus = false;
+  try {
+    localStorage.setItem(MAGNETIC_STORAGE_KEY, '0');
+  } catch {
+    // ignore
+  }
+}
+
+// DOM Elements
+const els = {
+  brandHomeBtn: document.getElementById('brandHomeBtn'),
+  pdfInput: document.getElementById('pdfInput'),
+  topbarActions: document.getElementById('topbarActions'),
+  btnDemoEmpty: document.getElementById('btnDemoEmpty'),
+  btnResumeRoute: document.getElementById('btnResumeRoute'),
+  btnLearnerStatus: document.getElementById('btnLearnerStatus'),
+  learnerModal: document.getElementById('learnerModal'),
+  learnerModalBody: document.getElementById('learnerModalBody'),
+  learnerStatusBadge: document.getElementById('learnerStatusBadge'),
+  btnCloseLearner: document.getElementById('btnCloseLearner'),
+  btnLearnerOk: document.getElementById('btnLearnerOk'),
+  btnResetLearner: document.getElementById('btnResetLearner'),
+  routeMeta: document.getElementById('routeMeta'),
+  progressBanner: document.getElementById('progressBanner'),
+  progressText: document.getElementById('progressText'),
+  progressBar: document.getElementById('progressBar'),
+  routeLoadingOverlay: document.getElementById('routeLoadingOverlay'),
+  routeLoadingTitle: document.getElementById('routeLoadingTitle'),
+  routeLoadingSubtitle: document.getElementById('routeLoadingSubtitle'),
+  routeLoadingBar: document.getElementById('routeLoadingBar'),
+  btnCancelLoading: document.getElementById('btnCancelLoading'),
+  supportToast: document.getElementById('supportToast'),
+  btnSupportToastGo: document.getElementById('btnSupportToastGo'),
+  btnSupportToastClose: document.getElementById('btnSupportToastClose'),
+  guideModal: document.getElementById('guideModal'),
+  btnGuideTop: document.getElementById('btnGuideTop'),
+  btnGuideEmpty: document.getElementById('btnGuideEmpty'),
+  btnCloseGuide: document.getElementById('btnCloseGuide'),
+  btnGuideOk: document.getElementById('btnGuideOk'),
+  btnGuideTryDemo: document.getElementById('btnGuideTryDemo'),
+  mapSearchBox: document.getElementById('mapSearchBox'),
+  mapSearchInput: document.getElementById('mapSearchInput'),
+  btnMapSearchGo: document.getElementById('btnMapSearchGo'),
+  btnMapSearchClose: document.getElementById('btnMapSearchClose'),
+  btnWhatsNewEmpty: document.getElementById('btnWhatsNewEmpty'),
+  whatsNewBadgePill: document.getElementById('whatsNewBadgePill'),
+  whatsNewModal: document.getElementById('whatsNewModal'),
+  whatsNewBadge: document.getElementById('whatsNewBadge'),
+  whatsNewList: document.getElementById('whatsNewList'),
+  btnCloseWhatsNew: document.getElementById('btnCloseWhatsNew'),
+  btnWhatsNewOk: document.getElementById('btnWhatsNewOk'),
+  btnCancelGeocode: document.getElementById('btnCancelGeocode'),
+  controlsBar: document.getElementById('controlsBar'),
+  statsRow: document.getElementById('statsRow'),
+  trafficLightBar: document.getElementById('trafficLightBar'),
+  liveStatusBar: document.getElementById('liveStatusBar'),
+  filterRow: document.getElementById('filterRow'),
+  emptyState: document.getElementById('emptyState'),
+  viewMap: document.getElementById('viewMap'),
+  viewList: document.getElementById('viewList'),
+  viewAnalytics: document.getElementById('viewAnalytics'),
+  viewSettings: document.getElementById('viewSettings'),
+  bottomNav: document.getElementById('bottomNav'),
+  outlierBadge: document.getElementById('outlierBadge'),
+  btnToggleRoute: document.getElementById('btnToggleRoute'),
+  pickBanner: document.getElementById('pickBanner'),
+  pickBannerText: document.getElementById('pickBannerText'),
+  btnCancelPick: document.getElementById('btnCancelPick'),
+  searchInput: document.getElementById('searchInput'),
+  sortSelect: document.getElementById('sortSelect'),
+  stopsList: document.getElementById('stopsList'),
+  analyticsContent: document.getElementById('analyticsContent'),
+  settingsContent: document.getElementById('settingsContent')
+};
+
+// Leaflet Map
+let map = null;
+let markersLayer = null;
+let routeLayer = null;
+let outlierLinesLayer = null;
+let pvzLayer = null; // справочный слой ПВЗ — отдельно от клиентских маркеров
+let mapSearchMarker = null;
+
+function initMap() {
+  if (map) return;
+  L.Popup.prototype.options.maxWidth = 340;
+  map = L.map('map', {
+    zoomControl: true,
+    attributionControl: false,
+    zoomSnap: 0.25,
+    zoomDelta: 0.5,
+    wheelPxPerZoomLevel: 120,
+    inertia: true,
+  }).setView([58.0105, 56.2502], 11);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19
+  }).addTo(map);
+
+  outlierLinesLayer = L.layerGroup().addTo(map);
+  routeLayer = L.layerGroup().addTo(map);
+  markersLayer = L.layerGroup().addTo(map);
+  pvzLayer = L.layerGroup().addTo(map);
+
+  map.on('popupopen', () => {
+    document.getElementById('viewMap')?.classList.add('has-open-popup');
+  });
+  map.on('popupclose', () => {
+    document.getElementById('viewMap')?.classList.remove('has-open-popup');
+  });
+
+  map.on('click', (e) => {
+    if (!state.pickingStopId) return;
+    const stop = state.stops.find((s) => s.id === state.pickingStopId);
+    if (stop) {
+      stop.lat = e.latlng.lat;
+      stop.lng = e.latlng.lng;
+      stop.geocodeStatus = 'manual';
+      setManualCoords(stop.normAddress, stop.lat, stop.lng);
+      cancelPickOnMap();
+      recalculateAnalysis();
+      renderAll();
+      saveDailySession();
+      if (state.showRouteLine) updateRoadRoute();
+    }
+  });
+}
+
+function startPickOnMap(stopId, keepPopupOpen = false) {
+  if (state.pickingStopId === stopId) {
+    cancelPickOnMap();
+    return;
+  }
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop) return;
+  state.pickingStopId = stopId;
+  els.pickBannerText.textContent = `Кликните на карте, чтобы поставить точку: ${stop.normAddress}`;
+  els.pickBanner.classList.remove('hidden');
+  document.getElementById('map')?.classList.add('map-picking');
+  switchTab('map');
+  if (map) {
+    if (!keepPopupOpen) {
+      map.closePopup();
+    }
+    if (stop.lat != null && stop.lng != null) {
+      map.setView([stop.lat, stop.lng], Math.max(map.getZoom() || 15, 15));
+    }
+  }
+}
+
+function cancelPickOnMap() {
+  state.pickingStopId = null;
+  els.pickBanner.classList.add('hidden');
+  document.getElementById('map')?.classList.remove('map-picking');
+}
+
+function getOrderedWaypoints() {
+  const withCoords = getFilteredStops().filter((s) => s.lat != null && s.lng != null && !isStopClosed(s));
+  const ordered = [...withCoords].sort((a, b) => (a.recommendedIndex || 9999) - (b.recommendedIndex || 9999));
+  const pts = [];
+  if (state.lastDelivered?.lat != null && state.lastDelivered?.lng != null) {
+    pts.push({ lat: state.lastDelivered.lat, lng: state.lastDelivered.lng });
+  } else if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
+    pts.push({ lat: state.warehouse.lat, lng: state.warehouse.lng });
+  }
+  for (const s of ordered) {
+    pts.push({ lat: s.lat, lng: s.lng });
+  }
+  if (state.returnToWarehouse && state.warehouse?.lat != null && state.warehouse?.lng != null) {
+    pts.push({ lat: state.warehouse.lat, lng: state.warehouse.lng });
+  }
+  return pts;
+}
+
+async function updateRoadRoute() {
+  const waypoints = getOrderedWaypoints();
+  if (!state.showRouteLine || waypoints.length < 2) {
+    state.osrmRoute = null;
+    state.osrmLoading = false;
+    renderMap();
+    return;
+  }
+  state.osrmLoading = true;
+  renderMap();
+  const res = await fetchRoadRoute(waypoints);
+  state.osrmLoading = false;
+  state.osrmRoute = res;
+  renderMap();
+  renderAnalytics();
+}
+
+function getLocalDayKey() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getRouteProgressKey(meta) {
+  const datePart = String(meta?.date || '').trim();
+  const idPart = String(meta?.shiftId || meta?.route || 'default').trim();
+  return `${datePart}|${idPart}`;
+}
+
+function loadDailySession() {
+  try {
+    const raw = localStorage.getItem(DAILY_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.dayKey !== getLocalDayKey()) {
+      localStorage.removeItem(DAILY_SESSION_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveDailySession(forcePrimary = false) {
+  if (state.isDemoRoute || !state.orders.length) return;
+  try {
+    const dayKey = getLocalDayKey();
+    const existing = loadDailySession() || {
+      dayKey,
+      primaryRoute: null,
+      progressByRoute: {},
+      cancelledByRoute: {},
+      removedByRoute: {}
+    };
+    const routeKey = getRouteProgressKey(state.meta);
+    existing.progressByRoute = existing.progressByRoute || {};
+    existing.cancelledByRoute = existing.cancelledByRoute || {};
+    existing.removedByRoute = existing.removedByRoute || {};
+    existing.progressByRoute[routeKey] = [...state.doneOrders];
+    existing.cancelledByRoute[routeKey] = [...state.cancelledOrders];
+    existing.removedByRoute[routeKey] = [...state.removedOrders];
+
+    const primaryKey = existing.primaryRoute?.routeKey;
+    const primaryHasProgress = primaryKey && (existing.progressByRoute[primaryKey]?.length || 0) > 0;
+    const shouldUpdatePrimary =
+      forcePrimary || !existing.primaryRoute || primaryKey === routeKey || !primaryHasProgress;
+
+    if (shouldUpdatePrimary) {
+      existing.primaryRoute = {
+        routeKey,
+        meta: state.meta,
+        orders: state.orders,
+        stopsCoords: state.stops.map((s) => ({
+          id: s.id,
+          lat: s.lat,
+          lng: s.lng,
+          geocodeStatus: s.geocodeStatus
+        })),
+        workMode: state.workMode,
+        lastDelivered: state.lastDelivered,
+        shiftStartMin: state.shiftStartMin,
+        serviceMinPerOrder: state.serviceMinPerOrder,
+        returnToWarehouse: state.returnToWarehouse,
+        outlierThresholdKm: state.outlierThresholdKm
+      };
+    }
+
+    localStorage.setItem(DAILY_SESSION_KEY, JSON.stringify(existing));
+    updateResumeButton();
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function updateResumeButton() {
+  if (!els.btnResumeRoute) return;
+  const session = loadDailySession();
+  const primary = session?.primaryRoute;
+  if (!primary || !Array.isArray(primary.orders) || !primary.orders.length) {
+    els.btnResumeRoute.classList.add('hidden');
+    return;
+  }
+  const doneList = session.progressByRoute?.[primary.routeKey] || [];
+  const total = primary.orders.length;
+  const labelRoute = primary.meta?.route ? `${primary.meta.route} · ` : '';
+  els.btnResumeRoute.textContent = `▶ Продолжить (${labelRoute}${doneList.length}/${total})`;
+  els.btnResumeRoute.classList.remove('hidden');
+}
+
+function loadSwapDetector() {
+  try {
+    return localStorage.getItem(SWAP_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function loadPvzVisible() {
+  try {
+    return localStorage.getItem(PVZ_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function loadDoneOrders() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(DONE_STORAGE_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDoneOrders() {
+  try {
+    localStorage.setItem(DONE_STORAGE_KEY, JSON.stringify([...state.doneOrders]));
+  } catch {
+    // ignore
+  }
+}
+
+// Заказы, удалённые из маршрута в режиме планирования (отменены клиентом в ЛК,
+// но в маршрутнике не учтены). Живут день — как done/cancelled.
+function loadRemovedOrders() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(REMOVED_STORAGE_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveRemovedOrders() {
+  try {
+    localStorage.setItem(REMOVED_STORAGE_KEY, JSON.stringify([...state.removedOrders]));
+  } catch {
+    // ignore
+  }
+}
+
+function toggleOrderDone(orderId) {
+  const wasDone = state.doneOrders.has(orderId);
+  if (wasDone) {
+    state.doneOrders.delete(orderId);
+  } else {
+    state.doneOrders.add(orderId);
+  }
+  saveDoneOrders();
+
+  if (!wasDone) {
+    state.workMode = 'delivery';
+    const parentStop = state.stops.find((s) => s.orders.some((o) => o.orderId === orderId));
+    if (parentStop && isStopDone(parentStop) && parentStop.lat != null && parentStop.lng != null) {
+      const prevDelivered = state.lastDelivered;
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
+      state.lastDelivered = {
+        stopId: parentStop.id,
+        lat: parentStop.lat,
+        lng: parentStop.lng,
+        address: parentStop.normAddress,
+        timeMin: now.getHours() * 60 + now.getMinutes(),
+        timestampMs: nowMs
+      };
+      if (prevDelivered && prevDelivered.stopId !== parentStop.id && prevDelivered.timestampMs) {
+        const elapsedMin = (nowMs - prevDelivered.timestampMs) / 60000;
+        const stopServiceMin = Math.min(
+          Math.max(20, state.serviceMinPerOrder),
+          Math.max(1, parentStop.orders?.length || 1) * state.serviceMinPerOrder
+        );
+        recordFieldDelivery(
+          { id: prevDelivered.stopId, lat: prevDelivered.lat, lng: prevDelivered.lng },
+          parentStop,
+          elapsedMin,
+          stopServiceMin
+        ).then((res) => {
+          if (res.accepted) {
+            recalculateAnalysis();
+            renderAll();
+          }
+        });
+      }
+    }
+  } else if (state.lastDelivered) {
+    const stillHasDone = state.stops.some((s) => isStopDone(s) && s.lat != null);
+    if (!stillHasDone) {
+      state.lastDelivered = null;
+      state.workMode = 'planning';
+    } else {
+      const lastStop = state.stops.find((s) => s.id === state.lastDelivered.stopId);
+      if (!lastStop || !isStopDone(lastStop)) {
+        const fallback = state.stops.find((s) => isStopDone(s) && s.lat != null);
+        if (fallback) {
+          state.lastDelivered.stopId = fallback.id;
+          state.lastDelivered.lat = fallback.lat;
+          state.lastDelivered.lng = fallback.lng;
+          state.lastDelivered.address = fallback.normAddress;
+        }
+      }
+    }
+  }
+
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(state.doneOrders.size > 0);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+function markAllStopOrdersDone(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop) return;
+  for (const o of stop.orders) {
+    state.doneOrders.add(o.orderId);
+  }
+  state.workMode = 'delivery';
+  saveDoneOrders();
+  if (stop.lat != null && stop.lng != null) {
+    const prevDelivered = state.lastDelivered;
+    const nowMs = Date.now();
+    const now = new Date(nowMs);
+    state.lastDelivered = {
+      stopId: stop.id,
+      lat: stop.lat,
+      lng: stop.lng,
+      address: stop.normAddress,
+      timeMin: now.getHours() * 60 + now.getMinutes(),
+      timestampMs: nowMs
+    };
+    if (prevDelivered && prevDelivered.stopId !== stop.id && prevDelivered.timestampMs) {
+      const elapsedMin = (nowMs - prevDelivered.timestampMs) / 60000;
+      const stopServiceMin = Math.min(
+        Math.max(20, state.serviceMinPerOrder),
+        Math.max(1, stop.orders?.length || 1) * state.serviceMinPerOrder
+      );
+      recordFieldDelivery(
+        { id: prevDelivered.stopId, lat: prevDelivered.lat, lng: prevDelivered.lng },
+        stop,
+        elapsedMin,
+        stopServiceMin
+      ).then((res) => {
+        if (res.accepted) {
+          recalculateAnalysis();
+          renderAll();
+        }
+      });
+    }
+  }
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(true);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+function resetAllDoneOrders() {
+  state.doneOrders.clear();
+  state.cancelledOrders.clear();
+  state.lastDelivered = null;
+  state.workMode = 'planning';
+  state.selectedIntervals.clear();
+  state.activeFilter = 'all';
+  saveDoneOrders();
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(false);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+function isStopDone(stop) {
+  return stop.orders.length > 0 && stop.orders.every((o) => state.doneOrders.has(o.orderId));
+}
+
+function isStopCancelled(stop) {
+  return stop.orders.length > 0 && stop.orders.every((o) => state.cancelledOrders.has(o.orderId));
+}
+
+function isStopClosed(stop) {
+  return isStopDone(stop) || isStopCancelled(stop);
+}
+
+function cancelAllStopOrders(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop) return;
+  for (const o of stop.orders) {
+    state.doneOrders.delete(o.orderId);
+    state.cancelledOrders.add(o.orderId);
+  }
+  saveDoneOrders();
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(state.doneOrders.size > 0 || state.cancelledOrders.size > 0);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+// Режим планирования: убрать заказы точки с карты и из всех расчётов.
+// Актуально для маршрутников, отстающих от реальности: клиент перенёс/отменил
+// заказ в ЛК, а маршрутник перегенерирован не был.
+function removeStopOrders(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop || !stop.orders.length) return;
+  for (const o of stop.orders) {
+    state.removedOrders.add(o.orderId);
+    state.doneOrders.delete(o.orderId);
+    state.cancelledOrders.delete(o.orderId);
+  }
+  state.orders = state.orders.filter((o) => !state.removedOrders.has(o.orderId));
+  stop.orders = [];
+  state.stops = state.stops.filter((s) => s.orders.length > 0);
+  if (state.openPopupStopId === stop.id) state.openPopupStopId = null;
+  if (state.pickingStopId === stop.id) state.pickingStopId = null;
+  if (state.lastDelivered?.stopId === stop.id) state.lastDelivered = null;
+  saveRemovedOrders();
+  saveDailySession(state.doneOrders.size > 0 || state.cancelledOrders.size > 0);
+  recalculateAnalysis();
+  renderAll();
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+function restoreStopToRoute(stopId) {
+  const stop = state.stops.find((s) => s.id === stopId);
+  if (!stop) return;
+  for (const o of stop.orders) {
+    state.doneOrders.delete(o.orderId);
+    state.cancelledOrders.delete(o.orderId);
+  }
+  saveDoneOrders();
+  if (state.lastDelivered && state.lastDelivered.stopId === stop.id) {
+    const fallback = state.stops.find((s) => isStopDone(s) && s.lat != null);
+    if (fallback) {
+      state.lastDelivered.stopId = fallback.id;
+      state.lastDelivered.lat = fallback.lat;
+      state.lastDelivered.lng = fallback.lng;
+      state.lastDelivered.address = fallback.normAddress;
+    } else {
+      state.lastDelivered = null;
+      state.workMode = 'planning';
+    }
+  } else if (state.doneOrders.size === 0) {
+    state.workMode = 'planning';
+  }
+  recalculateAnalysis();
+  renderAll();
+  saveDailySession(state.doneOrders.size > 0 || state.cancelledOrders.size > 0);
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const INTERVAL_RE = /(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})/;
+
+// «09:00–14:00» → «9–14» — короткая запись интервалов для интерфейса
+function shortInterval(iv) {
+  if (typeof iv !== 'string') return iv;
+  return iv.replace(INTERVAL_RE, (m, h1, m1, h2, m2) => `${parseInt(h1, 10)}–${parseInt(h2, 10)}`);
+}
+
+function formatMoney(n) {
+  return new Intl.NumberFormat('ru-RU').format(n || 0) + ' ₽';
+}
+
+function cleanPhoneHref(phone) {
+  return 'tel:' + String(phone || '').replace(/[^\d+]/g, '');
+}
+
+function getCourierFirstName() {
+  const raw = String(state.meta?.courier || '').trim();
+  if (!raw) return '';
+  const cleaned = raw.replace(/[^a-zA-Zа-яА-ЯёЁ\s-]/g, ' ').trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  // Usually "Фамилия Имя Отчество" -> take 2nd word; if single word -> take 1st
+  return parts.length >= 2 ? parts[1] : parts[0];
+}
+
+function buildSmsHref(phone, stop, order) {
+  const digits = String(phone || '').replace(/[^\d+]/g, '');
+  const firstName = getCourierFirstName();
+  const whoText = firstName
+    ? `Это ${firstName}, сотрудник службы доставки lamoda`
+    : `Сотрудник службы доставки lamoda`;
+
+  if (state.workMode === 'planning') {
+    const iv = order?.interval || stop?.primaryInterval || '';
+    const text = iv
+      ? `Здравствуйте. ${whoText}. Завтра запланирована доставка заказа в интервале ${iv}. Заказ актуален?`
+      : `Здравствуйте. ${whoText}. Завтра запланирована доставка заказа. Заказ актуален?`;
+    return `sms:${digits}?body=${encodeURIComponent(text)}`;
+  }
+
+  let timePhrase = '';
+  if (stop?.etaMinutes != null && Number.isFinite(stop.etaMinutes)) {
+    const startMin = Math.ceil(stop.etaMinutes / 5) * 5;
+    const endMin = startMin + 20;
+    timePhrase = `с ${formatMinutesAsTime(startMin)} до ${formatMinutesAsTime(endMin)}`;
+  } else {
+    const fallbackIv = order?.interval || stop?.primaryInterval || '';
+    if (fallbackIv) timePhrase = `в интервале ${fallbackIv}`;
+  }
+  const text = timePhrase
+    ? `Здравствуйте! ${whoText}. Приеду к вам ориентировочно ${timePhrase}. Будьте, пожалуйста, на связи.`
+    : `Здравствуйте! ${whoText}. Скоро приеду к вам с доставкой. Будьте, пожалуйста, на связи.`;
+  return `sms:${digits}?body=${encodeURIComponent(text)}`;
+}
+
+function recalculateAnalysis() {
+  for (const s of state.stops) {
+    if (isStopCancelled(s)) {
+      s.recommendedIndex = null;
+      s.etaMinutes = null;
+      s.etaStatus = 'cancelled';
+      s.isOutlier = false;
+    }
+    // Телефон из базы частых переносов — для пульсации маркера и плашки в карточке
+    s.hasReschedulePhone = matchStopRescheduleClient(s, state.reschedulePhoneHashes);
+    // Детектор ПВЗ: заказ оформлен на адрес пункта выдачи вместо самовывоза?
+    s.pvzPoint = matchPvzPoint(s.rawAddress, s.lat, s.lng, state.pvzPoints);
+  }
+  const activeRouteStops = state.stops.filter((s) => !isStopCancelled(s));
+  const doneStopIds = new Set(activeRouteStops.filter((s) => isStopDone(s)).map((s) => s.id));
+  const liveState =
+    state.lastDelivered && doneStopIds.size > 0
+      ? {
+          anchorStop: state.lastDelivered,
+          startTimeMin: state.lastDelivered.timeMin,
+          doneStopIds
+        }
+      : null;
+
+  state.analysis = analyzeOutliersAndRoute(
+    activeRouteStops,
+    state.outlierThresholdKm,
+    state.warehouse,
+    state.returnToWarehouse,
+    state.serviceMinPerOrder,
+    state.shiftStartMin,
+    liveState,
+    (legKm) => getLearnedSpeedKmh(legKm),
+    state.cancelledOrders
+  );
+}
+
+// Load route data (from PDF or Demo)
+function showCenterLoader(title, subtitle, pct = 10) {
+  if (!els.routeLoadingOverlay) return;
+  els.routeLoadingOverlay.classList.remove('hidden');
+  if (title) els.routeLoadingTitle.textContent = title;
+  if (subtitle) els.routeLoadingSubtitle.textContent = subtitle;
+  els.routeLoadingBar.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+}
+
+function hideCenterLoader() {
+  state.isRouteLoading = false;
+  if (window.maybeShowSummaryHint) { setTimeout(() => window.maybeShowSummaryHint(true), 1300); }
+  if (!els.routeLoadingOverlay) return;
+  els.routeLoadingOverlay.classList.add('hidden');
+}
+
+const SUPPORT_TOAST_KEY = 'routemap_support_toast_until_v1';
+
+function hideSupportToast(snoozeDays = 0) {
+  if (els.supportToast) {
+    els.supportToast.classList.add('hidden');
+  }
+  if (snoozeDays > 0) {
+    try {
+      const until = Date.now() + snoozeDays * 24 * 60 * 60 * 1000;
+      localStorage.setItem(SUPPORT_TOAST_KEY, String(until));
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+function initSupportToast() {
+  if (!els.supportToast) return;
+  try {
+    const until = Number(localStorage.getItem(SUPPORT_TOAST_KEY) || '0');
+    if (until > Date.now()) return;
+  } catch {
+    // ignore storage errors
+  }
+
+  setTimeout(() => {
+    if (!state.stops.length && els.supportToast) {
+      els.supportToast.classList.remove('hidden');
+    }
+  }, 1200);
+
+  if (els.btnSupportToastClose) {
+    els.btnSupportToastClose.addEventListener('click', () => hideSupportToast(5));
+  }
+  if (els.btnSupportToastGo) {
+    els.btnSupportToastGo.addEventListener('click', () => hideSupportToast(30));
+  }
+}
+
+async function loadRouteData(data, shouldGeocode = true, options = {}) {
+  state.isRouteLoading = true;
+  hideSupportToast(0);
+  if (state.geocodeAbort) {
+    state.geocodeAbort.abort();
+    state.geocodeAbort = null;
+  }
+
+  state.isDemoRoute = Boolean(options.isDemo);
+  const restored = options.restoredSession || null;
+  const dailySession = !state.isDemoRoute ? loadDailySession() : null;
+  const routeKey = getRouteProgressKey(data.meta);
+
+  if (restored) {
+    const savedDone = dailySession?.progressByRoute?.[routeKey] || [];
+    const savedCancelled = dailySession?.cancelledByRoute?.[routeKey] || [];
+    state.doneOrders = new Set(savedDone);
+    state.cancelledOrders = new Set(savedCancelled);
+    state.removedOrders = new Set(dailySession?.removedByRoute?.[routeKey] || []);
+    state.lastDelivered = restored.lastDelivered || null;
+    state.workMode =
+      restored.workMode || (state.doneOrders.size > 0 ? 'delivery' : 'planning');
+    if (Number.isFinite(restored.shiftStartMin)) state.shiftStartMin = restored.shiftStartMin;
+    if (Number.isFinite(restored.serviceMinPerOrder)) state.serviceMinPerOrder = restored.serviceMinPerOrder;
+    if (typeof restored.returnToWarehouse === 'boolean') state.returnToWarehouse = restored.returnToWarehouse;
+    if (Number.isFinite(restored.outlierThresholdKm)) state.outlierThresholdKm = restored.outlierThresholdKm;
+  } else if (
+    !state.isDemoRoute &&
+    (dailySession?.progressByRoute?.[routeKey] ||
+      dailySession?.cancelledByRoute?.[routeKey] ||
+      dailySession?.removedByRoute?.[routeKey])
+  ) {
+    state.doneOrders = new Set(dailySession.progressByRoute?.[routeKey] || []);
+    state.cancelledOrders = new Set(dailySession.cancelledByRoute?.[routeKey] || []);
+    state.removedOrders = new Set(dailySession.removedByRoute?.[routeKey] || []);
+    state.lastDelivered =
+      dailySession.primaryRoute?.routeKey === routeKey
+        ? dailySession.primaryRoute.lastDelivered || null
+        : null;
+    state.workMode = state.doneOrders.size > 0 ? 'delivery' : 'planning';
+  } else {
+    state.doneOrders.clear();
+    state.cancelledOrders.clear();
+    state.removedOrders.clear();
+    state.lastDelivered = null;
+    state.workMode = 'planning';
+  }
+  saveDoneOrders();
+
+  state.osrmRoute = null;
+  state.osrmLoading = false;
+  state.pickingStopId = null;
+  state.gpsHiddenStops = new Set();
+  state.magneticTarget = null;
+  try {
+    sessionStorage.removeItem(SMART_GPS_HIDDEN_KEY);
+  } catch {
+    // ignore
+  }
+  smartGpsHide();
+  state.searchQuery = '';
+  if (els.searchInput) els.searchInput.value = '';
+  cancelPickOnMap();
+
+  state.meta = data.meta;
+  // Удалённые (в режиме планирования) заказы не попадают ни в группировку, ни в расчёты
+  state.orders = data.orders.filter((o) => !state.removedOrders.has(o.orderId));
+  state.intervalColors = buildIntervalColorMap(state.orders);
+  state.stops = groupOrdersIntoStops(state.orders);
+  // v1.040: применяем сохранённые смены интервалов для этого листа
+  if (applyIntervalOverrides(state.orders)) {
+    for (const s of state.stops) recomputeStopMetrics(s);
+    state.intervalColors = buildIntervalColorMap(state.orders);
+  }
+  applyCityWarehouse(state.stops);
+  if (restored?.stopsCoords?.length) {
+    const coordMap = new Map(restored.stopsCoords.map((c) => [c.id, c]));
+    for (const s of state.stops) {
+      const saved = coordMap.get(s.id);
+      if (saved && saved.lat != null && saved.lng != null) {
+        s.lat = saved.lat;
+        s.lng = saved.lng;
+        s.geocodeStatus = saved.geocodeStatus || 'ok';
+      }
+    }
+  }
+  state.activeFilter = 'all';
+  recalculateAnalysis();
+
+  const navWasStart = !els.emptyState.classList.contains('hidden');
+  els.emptyState.classList.add('hidden');
+  els.topbarActions?.classList.remove('hidden');
+  els.controlsBar.classList.remove('hidden');
+  els.bottomNav.classList.remove('hidden');
+  if (navWasStart) navPush('route:map');
+  switchTab(state.activeTab);
+  initMap();
+  renderAll();
+  fitMapToStops();
+
+  const pendingStops = shouldGeocode
+    ? restored
+      ? state.stops.filter((s) => s.lat == null || s.lng == null)
+      : state.stops
+    : [];
+
+  if (pendingStops.length > 0) {
+    const abortCtrl = new AbortController();
+    state.geocodeAbort = abortCtrl;
+    els.progressBanner.classList.remove('hidden');
+    showCenterLoader('Формируем маршрут...', 'Поиск адресов на карте', 20);
+    await geocodeStops(pendingStops, {
+      signal: abortCtrl.signal,
+      onProgress: (done, total, msg) => {
+        if (state.geocodeAbort !== abortCtrl) return;
+        const pct = total > 0 ? Math.round((done / total) * 100) : 100;
+        els.progressText.textContent = msg;
+        els.progressBar.style.width = `${pct}%`;
+        showCenterLoader('Формируем маршрут...', msg, 20 + Math.round(pct * 0.65));
+      },
+      onStopGeocoded: () => {
+        if (state.geocodeAbort !== abortCtrl) return;
+        recalculateAnalysis();
+        renderAll();
+      }
+    });
+    if (state.geocodeAbort !== abortCtrl) return;
+    els.progressBanner.classList.add('hidden');
+    recalculateAnalysis();
+    renderAll();
+    fitMapToStops();
+    if (state.showRouteLine) {
+      showCenterLoader('Почти готово...', 'Строим маршрут по дорогам', 92);
+      await updateRoadRoute();
+    }
+    hideCenterLoader();
+    setTimeout(() => fitMapToStops(), 120);
+  } else {
+    hideCenterLoader();
+    setTimeout(() => fitMapToStops(), 120);
+    if (state.showRouteLine) {
+      updateRoadRoute();
+    }
+  }
+  saveDailySession(Boolean(restored));
+}
+
+async function resumeDailyRoute() {
+  const session = loadDailySession();
+  const primary = session?.primaryRoute;
+  if (!primary || !Array.isArray(primary.orders) || !primary.orders.length) {
+    updateResumeButton();
+    return;
+  }
+  await loadRouteData(
+    { meta: primary.meta, orders: primary.orders },
+    true,
+    { isDemo: false, restoredSession: primary }
+  );
+}
+
+function getFilteredStops() {
+  const q = state.searchQuery.trim().toLowerCase();
+  return state.stops.filter((stop) => {
+    if (state.activeFilter === 'outlier' && !stop.isOutlier) return false;
+    if (state.activeFilter === 'priority' && !stop.isHighPriority) return false;
+    if (state.activeFilter === 'undone' && isStopClosed(stop)) return false;
+    if (
+      state.selectedIntervals.size > 0 &&
+      !stop.intervals.some((iv) => state.selectedIntervals.has(iv))
+    ) {
+      return false;
+    }
+
+    if (q) {
+      const hay = [
+        stop.rawAddress,
+        stop.normAddress,
+        ...stop.orders.map((o) => `${o.orderId} ${o.client} ${o.phone} ${o.comment}`)
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) {
+        // v1.042: умный поиск по «чистым цифрам» — 1234 найдёт 12-34, +7 (900) 123-45-67, DEMO-1234
+        const qDigits = q.replace(/\D/g, '');
+        if (qDigits.length >= 2 && hay.replace(/\D/g, '').includes(qDigits)) {
+          return true;
+        }
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+// Высота ряда капсул (они парят над картой) — для позиции кнопки «Маршрут»,
+// зума и отступов списков
+function syncOverlayPad() {
+  const row = els.filterRow;
+  const h = row && !row.classList.contains('hidden') && !row.classList.contains('filter-away') ? row.offsetHeight : 0;
+  document.body.style.setProperty('--filter-h', h + 'px');
+  const bar = els.controlsBar;
+  if (bar && bar.classList.contains('tab-away')) {
+    const strip = document.getElementById('summaryStrip');
+    if (strip) bar.style.marginTop = `${-(strip.offsetHeight + 8)}px`;
+  }
+}
+window.addEventListener('resize', syncOverlayPad);
+
+function renderAll() {
+  renderHeaderMeta();
+  renderStatsAndFilters();
+  renderMap();
+  renderList();
+  maybeMagneticAutoScroll();
+  renderMileageCard();
+  renderAnalytics();
+  renderSettings();
+}
+
+function renderHeaderMeta() {
+  if (!state.meta) return;
+  const parts = [state.meta.route, state.meta.date, state.meta.courier].filter(Boolean);
+  els.routeMeta.textContent = parts.join(' · ') || 'Маршрутный лист загружен';
+}
+
+function renderStatsAndFilters() {
+  const totalOrders = state.orders.length;
+  const totalStops = state.stops.length;
+  const totalPacks = state.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
+
+  const lr = getLearnerStats();
+  const learnerPct = Math.min(100, Math.round((lr.samples / lr.minSamples) * 100));
+  const bothBuckets = lr.shortSamples > 0 && lr.longSamples > 0;
+  const learnerLabel = lr.samples === 0
+    ? '🧠 0%'
+    : bothBuckets
+      ? `🧠 ~${Math.round(lr.shortSpeedKmh)}/${Math.round(lr.longSpeedKmh)} км/ч`
+      : lr.active
+        ? `🧠 ~${lr.speedKmh} км/ч`
+        : `🧠 ${learnerPct}%`;
+  const bucketInfo = bothBuckets
+    ? `короткие перегоны ~${Math.round(lr.shortSpeedKmh)} км/ч, длинные ~${Math.round(lr.longSpeedKmh)} км/ч`
+    : `средняя ~${lr.speedKmh} км/ч`;
+  const learnerTitle = lr.active
+    ? `Обучено по ${lr.samples} реальным переходам: ${bucketInfo} (отсеяно выбросов: ${lr.rejectedCount}). Нажмите для сброса.`
+    : `Идёт сбор замеров скорости в полях (${lr.samples} из ${lr.minSamples}, отсеяно: ${lr.rejectedCount}). Нажмите для сброса.`;
+
+  if (els.btnLearnerStatus) {
+    els.btnLearnerStatus.textContent = learnerLabel;
+    els.btnLearnerStatus.title = learnerTitle;
+    els.btnLearnerStatus.dataset.learnerTitle = learnerTitle;
+  }
+
+  const deliveredOrders = state.orders.filter((o) => state.doneOrders.has(o.orderId));
+  const deliveredPacks = deliveredOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const deliveredQty = deliveredOrders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const deliveredStops = state.stops.filter((s) => isStopDone(s)).length;
+
+  els.statsRow.innerHTML = `
+    <span class="stat-item"><strong>${deliveredStops}<span class="stat-total">/${totalStops}</span></strong><span class="stat-label">Точек</span></span>
+    <span class="stat-item"><strong>${doneCount}<span class="stat-total">/${totalOrders}</span></strong><span class="stat-label">Заказов</span></span>
+    <span class="stat-item"><strong>${deliveredPacks}<span class="stat-total">/${totalPacks}</span></strong><span class="stat-label">Паков</span></span>
+    <span class="stat-item"><strong>${deliveredQty}<span class="stat-total">/${totalQty}</span></strong><span class="stat-label">Вещей</span></span>
+  `;
+
+  // Render traffic-light schedule health bar + current interval finish + warehouse return ETA
+  const slack = state.analysis.minSlackMin;
+  const whReturnTime = state.analysis.warehouseReturnTimeMin;
+  const curIv = state.analysis.currentIntervalInfo;
+  const effectiveSlack =
+    curIv && slack != null ? Math.min(curIv.slackMin, slack) : curIv ? curIv.slackMin : slack;
+
+  if (state.analysis.geocodedCount > 0 && (effectiveSlack != null || whReturnTime != null)) {
+    let zoneClass = 'zone-green';
+    let zoneText = 'Все заказы доставлены';
+    let markerPct = 90;
+
+    if (effectiveSlack != null) {
+      if (effectiveSlack < 0) {
+        zoneClass = 'zone-red';
+        zoneText = `Отставание ${Math.abs(effectiveSlack)} мин (${state.analysis.lateStopsCount} точ.)`;
+        markerPct = Math.max(5, Math.min(35, 35 + (effectiveSlack / 60) * 30));
+      } else if (effectiveSlack < 35) {
+        zoneClass = 'zone-yellow';
+        zoneText = `Запас +${effectiveSlack} мин · Идём впритык`;
+        markerPct = 38 + (effectiveSlack / 35) * 24;
+      } else {
+        zoneClass = 'zone-green';
+        zoneText = `Запас +${effectiveSlack} мин · Есть время на обед`;
+        markerPct = Math.min(96, 65 + ((effectiveSlack - 35) / 85) * 31);
+      }
+    }
+
+    const summaryStrip = document.getElementById('summaryStrip');
+    if (summaryStrip) summaryStrip.dataset.zone = zoneClass;
+
+    // Прогноз по интервалам смены: строка на каждое окно с финишем и запасом.
+    // Широкие интервалы «весь день» (>8 ч) не показываем строкой — они всегда
+    // с большим запасом и лишь заполняют светофор, а расчёт остаётся прежним
+    const fmtSlackMin = (min) => {
+      const a = Math.abs(min);
+      const h = Math.floor(a / 60);
+      const m = a % 60;
+      const body = h > 0 ? `${h}ч${m ? ` ${m}м` : ''}` : `${m}м`;
+      return min >= 0 ? `+${body}` : `опозд. ${body}`;
+    };
+    const forecast = Array.isArray(state.analysis.intervalForecast)
+      ? state.analysis.intervalForecast
+      : [];
+    const ivForecastHtml = forecast
+      .map((f) => {
+        const w = parseIntervalMinutes(f.interval);
+        if (w.duration > 8 * 60) return '';
+        const fZone =
+          f.slackMin < 0 ? 'zone-red' : f.slackMin < 35 ? 'zone-yellow' : 'zone-green';
+        const col = state.intervalColors[f.interval] || '#2563eb';
+        const isCur = curIv && curIv.interval === f.interval;
+        const cnt = state.stops.filter(
+          (s) => s.intervals.includes(f.interval) && !isStopClosed(s)
+        ).length;
+        return `
+        <div class="iv-row ${fZone}${isCur ? ' iv-current' : ''}">
+          <span class="iv-dot" style="background:${col}"></span>
+          <span class="iv-name">${formatMinutesAsTime(w.start)}-${formatMinutesAsTime(w.end)}</span>
+          <span class="iv-info">${cnt} точ. · финиш ~${formatMinutesAsTime(f.finishMinutes)}</span>
+          <span class="iv-slack">${fmtSlackMin(f.slackMin)}</span>
+        </div>`;
+      })
+      .join('');
+
+    els.trafficLightBar.className = `traffic-light-bar ${zoneClass}`;
+    els.trafficLightBar.innerHTML = `
+      <div class="traffic-top" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <span>${zoneText}</span>
+        <button id="btnRefreshEta" class="btn-refresh-eta" type="button" title="Пересчитать на текущее время">${ic('refresh')} Обновить</button>
+      </div>
+      <div class="traffic-track">
+        <div class="traffic-marker" style="left:${markerPct.toFixed(0)}%;"></div>
+      </div>
+      ${ivForecastHtml ? `<div class="iv-forecast">${ivForecastHtml}</div>` : ''}
+      <div class="traffic-bottom" style="flex-wrap:wrap;gap:4px 8px;">
+        <span>${ic('flag')} Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
+      </div>
+    `;
+    const btnRefreshEta = document.getElementById('btnRefreshEta');
+    if (btnRefreshEta) {
+      btnRefreshEta.addEventListener('click', () => {
+        const now = new Date();
+        const nowMin = now.getHours() * 60 + now.getMinutes();
+        if (state.lastDelivered) {
+          state.lastDelivered.timeMin = nowMin;
+        } else {
+          state.shiftStartMin = nowMin;
+        }
+        recalculateAnalysis();
+        renderAll();
+      });
+    }
+  } else {
+    const summaryStripOff = document.getElementById('summaryStrip');
+    if (summaryStripOff) summaryStripOff.removeAttribute('data-zone');
+    els.trafficLightBar.className = 'traffic-light-bar hidden';
+    els.trafficLightBar.innerHTML = '';
+  }
+
+  if (state.lastDelivered || doneCount > 0) {
+    els.liveStatusBar.classList.remove('hidden');
+    els.liveStatusBar.innerHTML = `
+      <span class="live-status-text">
+        ${
+          state.lastDelivered
+            ? `<span class="ic-live">${ic('point')}</span> В пути от: <strong>${escapeHtml(state.lastDelivered.address)}</strong> (${formatMinutesAsTime(
+                state.lastDelivered.timeMin
+              )})`
+            : `<span class="ic-live">${ic('point')}</span> Выполнено заказов: <strong>${doneCount} из ${totalOrders}</strong>`
+        }
+      </span>
+      <button id="btnResetDone" class="btn-reset-done" type="button">Сбросить</button>
+    `;
+    const btnResetDone = document.getElementById('btnResetDone');
+    if (btnResetDone) {
+      btnResetDone.addEventListener('click', resetAllDoneOrders);
+    }
+  } else {
+    els.liveStatusBar.classList.add('hidden');
+    els.liveStatusBar.innerHTML = '';
+  }
+
+  const outlierStops = state.stops.filter((s) => s.isOutlier);
+  const pvzWarningStops = state.stops.filter((s) => s.pvzPoint && !isStopCancelled(s));
+  // Бейдж «Районы»: уникальные проблемные точки = случайные заказы + заказы на адрес ПВЗ
+  const districtWarnIds = new Set();
+  outlierStops.forEach((s) => districtWarnIds.add(s.id));
+  pvzWarningStops.forEach((s) => districtWarnIds.add(s.id));
+  const outlierCount = districtWarnIds.size;
+
+  if (outlierCount > 0) {
+    els.outlierBadge.textContent = String(outlierCount);
+    els.outlierBadge.classList.remove('hidden');
+  } else {
+    els.outlierBadge.classList.add('hidden');
+  }
+
+  const pills = [];
+  const isAllActive = state.activeFilter === 'all' && state.selectedIntervals.size === 0;
+  pills.push(
+    `<button class="filter-pill ${isAllActive ? 'active' : ''}" data-filter="all">Все (${totalStops})</button>`
+  );
+
+  for (const [interval, color] of Object.entries(state.intervalColors)) {
+    const undoneCount = state.stops.filter(
+      (s) => s.intervals.includes(interval) && !isStopClosed(s)
+    ).length;
+    if (undoneCount === 0) {
+      state.selectedIntervals.delete(interval);
+      continue;
+    }
+    const isSel = state.selectedIntervals.has(interval);
+    pills.push(
+      `<button class="filter-pill ${isSel ? 'active' : ''}" data-filter="${escapeHtml(
+        interval
+      )}"><span class="dot" style="background:${color}"></span>${escapeHtml(shortInterval(interval))} (${undoneCount})</button>`
+    );
+  }
+
+  if (outlierCount > 0) {
+    pills.push(
+      `<button class="filter-pill outlier-pill ${
+        state.activeFilter === 'outlier' ? 'active' : ''
+      }" data-filter="outlier">${ic('warn')} Вне района (${outlierCount})</button>`
+    );
+  }
+
+  pills.push(
+    `<button class="filter-pill ${
+      state.activeFilter === 'undone' ? 'active' : ''
+    }" data-filter="undone">Только невыполненные</button>`
+  );
+
+  els.filterRow.innerHTML = pills.join('');
+  syncOverlayPad();
+}
+
+// Кнопка «Маршрут»: километраж прямо в подписи, без отдельной плашки и минут
+function updateRouteButtonLabel() {
+  const btn = els.btnToggleRoute;
+  if (!btn) return;
+  if (!state.showRouteLine) {
+    btn.innerHTML = ic('compass') + ' Маршрут';
+    return;
+  }
+  if (state.osrmLoading) {
+    btn.innerHTML = ic('compass') + ' Расчёт…';
+  } else if (state.osrmRoute) {
+    btn.innerHTML = ic('compass') + ` ${state.osrmRoute.distanceKm.toFixed(1)} км`;
+  } else {
+    btn.innerHTML = ic('ruler') + ` ~${state.analysis.totalRouteKm.toFixed(1)} км`;
+  }
+}
+
+function renderMap() {
+  if (!map) return;
+  const reopenStopId = state.openPopupStopId;
+  markersLayer.clearLayers();
+  routeLayer.clearLayers();
+  outlierLinesLayer.clearLayers();
+  state.openPopupStopId = reopenStopId;
+
+  const filtered = getFilteredStops();
+  const withCoords = filtered.filter((s) => s.lat != null && s.lng != null);
+
+  // Draw center & outlier lines if center exists
+  if (state.analysis.center) {
+    for (const stop of withCoords) {
+      if (stop.isOutlier) {
+        L.polyline(
+          [
+            [state.analysis.center.lat, state.analysis.center.lng],
+            [stop.lat, stop.lng]
+          ],
+          { color: '#dc2626', weight: 2, dashArray: '6, 6', opacity: 0.7 }
+        ).addTo(outlierLinesLayer);
+      }
+    }
+  }
+
+  // Draw warehouse marker
+  if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
+    const whIcon = L.divIcon({
+      className: '',
+      html: `<div class="warehouse-pin" title="Склад старта">${ic('warehouse')}</div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17]
+    });
+    const whMarker = L.marker([state.warehouse.lat, state.warehouse.lng], { icon: whIcon, zIndexOffset: 1000 });
+    whMarker.bindPopup(
+      `<div class="popup-card"><div class="popup-address">${ic('warehouse')} Постоянный склад (старт)</div><div>${escapeHtml(
+        state.warehouse.address
+      )}</div></div>`
+    );
+    whMarker.addTo(markersLayer);
+  }
+
+  // Draw recommended route polyline (OSRM road geometry or straight fallback)
+  if (state.showRouteLine) {
+    const waypoints = getOrderedWaypoints();
+    if (waypoints.length > 1) {
+      const polyCoords =
+        state.osrmRoute?.coords?.length > 1
+          ? state.osrmRoute.coords
+          : waypoints.map((p) => [p.lat, p.lng]);
+
+      L.polyline(polyCoords, {
+        color: '#2563eb',
+        weight: 4,
+        opacity: 0.8,
+        dashArray: state.osrmRoute?.coords ? null : '6, 6'
+      }).addTo(routeLayer);
+    }
+
+  }
+  updateRouteButtonLabel();
+
+  // Draw markers (with slight radial offset if multiple stops share exact same coordinates,
+  // and always keep undelivered markers above delivered ones)
+  const coordBuckets = new Map();
+  for (const stop of withCoords) {
+    const key = `${stop.lat.toFixed(4)},${stop.lng.toFixed(4)}`;
+    if (!coordBuckets.has(key)) coordBuckets.set(key, []);
+    coordBuckets.get(key).push(stop);
+  }
+
+  let markerToReopen = null;
+
+  for (const group of coordBuckets.values()) {
+    group.forEach((stop, gIdx) => {
+      let plotLat = stop.lat;
+      let plotLng = stop.lng;
+      if (group.length > 1) {
+        const angle = (2 * Math.PI * gIdx) / group.length;
+        const radiusLat = 0.00018;
+        const radiusLng = 0.00028;
+        plotLat += radiusLat * Math.sin(angle);
+        plotLng += radiusLng * Math.cos(angle);
+      }
+
+      const color = state.intervalColors[stop.primaryInterval] || '#2563eb';
+      const done = isStopDone(stop);
+      const cancelled = isStopCancelled(stop);
+      const closed = done || cancelled;
+      const label = state.showRouteLine
+        ? done
+          ? ic('check')
+          : cancelled
+          ? ic('x')
+          : stop.recommendedIndex || ''
+        : cancelled
+        ? ic('x')
+        : stop.orders.length > 1
+        ? stop.orders.length
+        : '';
+      const tInfo = parseIntervalMinutes(stop.primaryInterval);
+      const isShortWindow = tInfo.duration <= 90;
+      const isMultiOrder = stop.orders.length >= 2;
+      const baseSize = isMultiOrder ? 32 : state.showRouteLine ? 28 : 22;
+      const size = isShortWindow ? baseSize + 5 : baseSize;
+
+      const icon = L.divIcon({
+        className: '',
+        html: `<div class="custom-pin ${isShortWindow ? 'is-short-window' : ''} ${
+          isMultiOrder ? 'is-multi-order' : ''
+        } ${stop.isOutlier ? 'is-outlier' : ''} ${
+          stop.hasReschedulePhone && state.workMode === 'planning' ? 'is-reschedule' : ''
+        } ${
+          state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
+        } ${
+          done ? 'is-done' : ''
+        } ${cancelled ? 'is-cancelled' : ''}" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2]
+      });
+
+      // Earlier-ending (and shorter) undelivered intervals always render above later ones
+      const zOffset = closed ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
+
+      const marker = L.marker([plotLat, plotLng], {
+        icon,
+        zIndexOffset: zOffset
+      });
+      marker.bindPopup(() => buildPopupElement(stop), {
+        autoPanPaddingTopLeft: [12, 12],
+        autoPanPaddingBottomRight: [12, 12]
+      });
+      marker.on('popupopen', (e) => {
+    const ppRoot = e?.popup?.getElement?.() || e?.target?.getPopup?.()?.getElement?.();
+    if (ppRoot) ppRoot.style.setProperty('--iv-color', state.intervalColors[stop.primaryInterval] || '#0891b2');
+        state.openPopupStopId = stop.id;
+      });
+      marker.on('popupclose', () => {
+        if (state.openPopupStopId === stop.id) {
+          state.openPopupStopId = null;
+        }
+      });
+      marker.addTo(markersLayer);
+
+      if (reopenStopId && stop.id === reopenStopId) {
+        markerToReopen = marker;
+      }
+    });
+  }
+
+  if (markerToReopen) {
+    markerToReopen.openPopup();
+  }
+
+  renderPvzLayer();
+}
+
+
+// ---------- v1.043: локальный детектор риска подмен (база Перми) ----------
+const SWAP_RISK_DB = [
+  { label: 'г. Пермь', street: 'Декабристов', house: '22', apt: '35', names: [], note: 'Попытка подмены' },
+  { label: 'г. Пермь', street: 'Декабристов', house: '21', apt: '110', names: [], note: 'Подмена' },
+  { label: 'г. Пермь', street: 'Мира', house: '11', apt: '42', names: ['Роман Мелентьев', 'Евгений Эберт'], note: 'Роман Мелентьев (он же Евгений Эберт) — может подменить' },
+  { label: 'г. Пермь', street: 'Ново-Гайвинская', house: '10', apt: '', names: ['Александр Одинцов'], note: 'Александр Одинцов — подозрение на попытку подмены' },
+  { label: 'г. Пермь', street: 'Толбухина', house: '12', apt: '180', names: ['Елена М'], note: 'Елена М — подмена' },
+  { label: 'г. Пермь', street: 'Энгельса', house: '27', apt: '584', names: ['Анна Габова'], note: 'Анна Габова — подмена' },
+  { label: 'г. Пермь', street: 'Студенческая', house: '30', apt: '11', names: [], note: 'Попытка подмены' },
+  { label: 'г. Пермь', street: 'Вильвенская', house: '6', apt: '48', names: ['Аликина'], note: 'Аликина — подмена' },
+  { label: 'г. Пермь', street: 'Серебристая', house: '14', apt: '74', names: ['Алеся Андреева'], note: 'Алеся Андреева — подмена' },
+  { label: 'г. Пермь / д. Кондратово', street: 'Садовое кольцо', house: '3', apt: '70', names: [], note: 'разные имена, подмена' }
+];
+
+function normSwapText(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/энегельс/g, 'энгельс')
+    .replace(/(^|[^а-яёa-z0-9])г\.?\s*пермь(?=[^а-яёa-z0-9]|$)/g, '$1')
+    .replace(/(^|[^а-яёa-z0-9])(ул|улица|д|дом|корп|кв|к)(?=[.\s])/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function swapDigitsOnly(s) {
+  return String(s || '').replace(/\D/g, '');
+}
+
+function swapNumbersIn(text) {
+  const set = new Set();
+  const cleaned = String(text || '').replace(
+    /(^|[^а-яёa-z0-9])(подъ[а-яё]*|этаж|эт[а-яё]*|подъезд)\s+\d+/g,
+    '$1'
+  );
+  let m;
+  const re = /\d+/g;
+  while ((m = re.exec(cleaned))) set.add(m[0]);
+  return set;
+}
+
+function swapEsc(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Явно указанный другой город в адресе/маршруте — база пермская, не срабатываем
+function swapCityGuard(rawAddr, stop, order) {
+  const clean = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
+  const all = (clean(rawAddr) + ' ' + clean(order?.city) + ' ' + clean(stop?.city)).replace(/\s+/g, ' ');
+  if (/перм|кондратово/.test(all)) return false;
+  const cityMatch = all.match(/(?:^|[^а-яёa-z0-9])(?:г\.|город|гор)\s+([а-яё\-]+)/);
+  if (cityMatch && cityMatch[1] && !/^(пермь|перм)$/.test(cityMatch[1])) return true;
+  const KNOWN = ['москва','москвы','москве','спб','санкт-петербург','санкт петербург','питер','екатеринбург','екб','казань','челябинск','тюмень','уфа','нижний новгород','новосибирск','самара','ростов-на-дону','ростов','краснодар','воронеж','саратов','иркутск','омск','красноярск','владивосток','сочи','тула','брянск','орел','туапсе'];
+  for (const city of KNOWN) {
+    if (new RegExp('(^|[^а-яёa-z0-9])' + city + '(?=[^а-яёa-z0-9]|$)').test(all)) return true;
+  }
+  return false;
+}
+
+// Возвращает { level: 'high'|'warn', note } или null
+function checkSwapRisk(stop, order) {
+  if (!state || !state.swapDetector) return null;
+  if (swapCityGuard(stop?.rawAddress || '', stop, order)) return null;
+  const addr = normSwapText(stop?.rawAddress || '');
+  if (!addr) return null;
+  const comment = normSwapText(order?.comment || '');
+  const client = normSwapText(order?.client || '');
+  const clientTokens = client.split(/\s+/).filter(Boolean);
+
+  for (const rec of SWAP_RISK_DB) {
+    const street = normSwapText(rec.street);
+    if (!street) continue;
+    const stRe = new RegExp('(^|[^а-яёa-z0-9])' + swapEsc(street) + '(?=[^а-яёa-z0-9]|$)', 'i');
+    if (!stRe.test(addr)) continue;
+    const houseNum = swapDigitsOnly(rec.house);
+    const houseRe = new RegExp('(^|[^а-яёa-z0-9])' + swapEsc(street) + '[^а-яёa-z0-9]{0,8}0*' + houseNum + '(?![0-9])', 'i');
+    if (!houseRe.test(addr)) continue;
+
+    let aptHit = false;
+    if (rec.apt) {
+      const apt = swapDigitsOnly(rec.apt);
+      if (apt && apt !== houseNum) {
+        aptHit = swapNumbersIn(addr).has(apt) || swapNumbersIn(comment).has(apt);
+      }
+    }
+    let nameHit = false;
+    for (const nm of rec.names || []) {
+      const nmNorm = normSwapText(nm);
+      if (!nmNorm) continue;
+      const nmTokens = nmNorm.split(/\s+/);
+      if (nmTokens.length >= 2) {
+        if (client.includes(nmNorm)) { nameHit = true; break; }
+      } else if (clientTokens.includes(nmNorm)) { nameHit = true; break; }
+    }
+    if (aptHit || nameHit) return { level: 'high', note: rec.note, rec };
+    return { level: 'warn', note: rec.note, rec };
+  }
+  // Полное имя+фамилия (2 слова) на другом адресе — внимание
+  if (clientTokens.length >= 2) {
+    for (const rec of SWAP_RISK_DB) {
+      for (const nm of rec.names || []) {
+        const nmNorm = normSwapText(nm);
+        if (nmNorm && nmNorm.split(/\s+/).length >= 2 && client.includes(nmNorm)) {
+          return { level: 'warn', note: rec.note, rec };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Лучший риск по точке: high приоритетнее warn
+function bestSwapRisk(stop) {
+  if (!state || !state.swapDetector || !stop) return null;
+  let best = null;
+  for (const o of stop.orders || []) {
+    const r = checkSwapRisk(stop, o);
+    if (r) {
+      if (r.level === 'high') return r;
+      if (!best) best = r;
+    }
+  }
+  return best;
+}
+
+// ---------- v1.044: анонимная статистика (Яндекс Метрика 115047766) ----------
+function trackGoal(goalName) {
+  try {
+    if (typeof window.ym === 'function') {
+      window.ym(115047766, 'reachGoal', goalName);
+    }
+  } catch {
+    // офлайн или блокировщик — тихо игнорируем
+  }
+}
+
+function buildPopupElement(stop) {
+  const div = document.createElement('div');
+  div.className = 'popup-card';
+
+  const navUrl = `https://yandex.ru/maps/?pt=${stop.lng},${stop.lat}&z=16&l=map`;
+
+  const badges = [];
+  const stopPacks = stop.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const stopDone = isStopDone(stop);
+  const stopCancelled = isStopCancelled(stop);
+  if (stopDone) {
+    badges.push(`<span class="badge badge-success">${ic('check')} Доставлен</span>`);
+  } else if (stopCancelled) {
+    badges.push(`<span class="badge badge-danger">${ic('x')} Отменён</span>`);
+  } else {
+    badges.push(`<span class="badge badge-neutral">№${stop.recommendedIndex} по маршруту</span>`);
+  }
+  badges.push(`<span class="badge badge-neutral">${ic('box')} ${stopPacks} пак.</span>`);
+  if (stop.etaMinutes != null) {
+    const tStr = formatMinutesAsTime(stop.etaMinutes);
+    if (stop.etaStatus === 'late') {
+      badges.push(`<span class="badge badge-eta badge-danger">${ic('alert')} ~${tStr} (+${stop.latenessMin}м)</span>`);
+    } else if (stop.etaStatus === 'tight') {
+      badges.push(`<span class="badge badge-eta badge-warning">${ic('clock')} ~${tStr} (впритык)</span>`);
+    } else {
+      badges.push(`<span class="badge badge-eta badge-success">${ic('clock')} ~${tStr}</span>`);
+    }
+  }
+  if (stop.isOutlier) {
+    badges.push(
+      `<span class="badge badge-danger">${ic('warn')} Вне района (${stop.distFromCenterKm.toFixed(1)} км)</span>`
+    );
+  }
+  const popRisk = bestSwapRisk(stop);
+  if (popRisk) {
+    badges.push(`<span class="badge ${popRisk.level === 'high' ? 'badge-danger' : 'badge-warning'}">${ic('warn')} Риск подмены</span>`);
+  }
+  if (stop.hasReschedulePhone) {
+    badges.push(`<span class="badge badge-reschedule">${ic('repeat')} Часто переносит</span>`);
+  }
+  if (stop.hasMixedIntervals) {
+    badges.push(`<span class="badge badge-warning">Разные интервалы</span>`);
+  }
+  if (stop.pvzPoint) {
+    badges.push(
+      `<span class="badge badge-warning">${ic('warn')} Адрес ПВЗ (проверить: клиент мог ошибиться с доставкой)</span>`
+    );
+  }
+  if (stop.geocodeStatus === 'approx') {
+    badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+  }
+
+  const ordersHtml = stop.orders
+    .map((o) => {
+      const done = state.doneOrders.has(o.orderId);
+      const cancelled = state.cancelledOrders.has(o.orderId);
+      const col = state.intervalColors[o.interval] || (state.intervalColors[stop.primaryInterval] || '#0891b2');
+      const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
+      return `
+        <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
+          <div><strong>${escapeHtml(o.client)}</strong>${
+        oResched ? ' ' + ic('repeat') : ''
+      } · <span style="color:${col};font-weight:700;">${escapeHtml(
+        o.interval
+      )}</span></div>
+          <div style="font-size:13px;color:#475569;margin-top:2px;">Заказ ${escapeHtml(o.orderId)} · ${
+        o.packs?.length || 1
+      } пак. · ${o.totalQty} шт · ${formatMoney(o.totalPrice)}${
+        o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''
+      }</div>
+          ${
+            o.comment
+              ? `<div style="font-size:12.5px;color:#334155;margin-top:3px;">${ic('chat')} ${escapeHtml(o.comment)}</div>`
+              : ''
+          }
+          ${
+            o.phone
+              ? `<div style="margin-top:4px;"><a href="${cleanPhoneHref(
+                  o.phone
+                )}" class="popup-tel-pill">${ic('phone')} ${escapeHtml(
+                  o.phone
+                )}</a></div>`
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  const decisionBarHtml =
+    stopDone || stopCancelled
+      ? `<button type="button" class="btn-stop-restore" data-restore-stop="${stop.id}">${ic('undo')} Вернуть в маршрут</button>`
+      : state.workMode === 'planning'
+        ? `<div class="popup-decision-row">
+          <button type="button" class="btn-stop-cancel" data-remove-stop="${stop.id}">${ic('trash')} Удалить</button>
+          <button type="button" class="btn-stop-deliver${stop.orders.length > 1 ? ' btn-deliver-all' : ''}" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
+          stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
+        }</button>
+        </div>`
+        : `<div class="popup-decision-row">
+          <button type="button" class="btn-stop-cancel" data-cancel-stop="${stop.id}">${ic('x')} Отменить</button>
+          <button type="button" class="btn-stop-deliver${stop.orders.length > 1 ? ' btn-deliver-all' : ''}" data-mark-all-stop="${stop.id}">${ic('check')} Доставить${
+          stop.orders.length > 1 ? ` (${stop.orders.length})` : ''
+        }</button>
+        </div>`;
+  const smsOrder = stop.orders.find((o) => o.phone);
+  const cancelSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  const searchSvg =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+
+  const smsActionHtml = smsOrder
+    ? `<a href="${buildSmsHref(
+        smsOrder.phone,
+        stop,
+        smsOrder
+      )}" class="popup-sms-btn" title="Отправить СМС с ориентировочным временем">СМС</a>`
+    : '';
+
+  const renderMoveSlotHtml = (picking) =>
+    picking
+      ? `<div class="popup-pick-split" data-pick-slot>
+          <button type="button" class="popup-split-cancel" data-cancel-pick-stop="${stop.id}" title="Отменить перенос"><span class="pa-ico">${cancelSvg}</span></button>
+          <button type="button" class="popup-split-search" data-search-pick-stop="${stop.id}" title="Найти адрес на карте"><span class="pa-ico">${searchSvg}</span></button>
+        </div>`
+      : `<button type="button" data-pick-slot data-pick-stop="${stop.id}" class="popup-move-btn">Переместить</button>`;
+
+  const isPickingThis = state.pickingStopId === stop.id;
+  div.innerHTML = `
+    <div class="popup-address">${escapeHtml(stop.rawAddress)}</div>
+    ${popRisk ? `<div class="popup-swap-note ${popRisk.level}">${ic('warn')} Риск подмены: ${escapeHtml(popRisk.note)}</div>` : ''}
+    <div class="popup-meta">${badges.join('')}</div>
+    <div class="popup-orders">${ordersHtml}</div>
+    ${decisionBarHtml}
+    <div class="popup-actions">
+      <a href="${navUrl}" target="_blank" rel="noopener">Навигатор</a>
+      ${smsActionHtml}
+      ${renderMoveSlotHtml(isPickingThis)}
+    </div>
+  `;
+
+  const markAllBtn = div.querySelector('[data-mark-all-stop]');
+  if (markAllBtn) {
+    markAllBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.openPopupStopId = null;
+      markAllStopOrdersDone(markAllBtn.dataset.markAllStop);
+      map.closePopup();
+    });
+  }
+
+  const cancelStopBtn = div.querySelector('[data-cancel-stop]');
+  if (cancelStopBtn) {
+    cancelStopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.openPopupStopId = null;
+      cancelAllStopOrders(cancelStopBtn.dataset.cancelStop);
+      map.closePopup();
+    });
+  }
+
+  const removeStopBtn = div.querySelector('[data-remove-stop]');
+  if (removeStopBtn) {
+    removeStopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const stopId = removeStopBtn.dataset.removeStop;
+      const target = state.stops.find((s) => s.id === stopId);
+      const n = target?.orders?.length || 0;
+      const ok =
+        n <= 1 ||
+        confirm(`Удалить заказы этой точки (${n} шт.) из маршрута?\nЗаказ исчезнет с карты и не будет учитываться в расчётах.`);
+      if (!ok) return;
+      state.openPopupStopId = null;
+      removeStopOrders(stopId);
+      map.closePopup();
+    });
+  }
+
+  const restoreStopBtn = div.querySelector('[data-restore-stop]');
+  if (restoreStopBtn) {
+    restoreStopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.openPopupStopId = null;
+      restoreStopToRoute(restoreStopBtn.dataset.restoreStop);
+      map.closePopup();
+    });
+  }
+
+  const bindMoveSlotHandlers = () => {
+    const pickBtn = div.querySelector('[data-pick-stop]');
+    if (pickBtn) {
+      pickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startPickOnMap(pickBtn.dataset.pickStop, true);
+        const slot = div.querySelector('[data-pick-slot]');
+        if (slot) {
+          slot.outerHTML = renderMoveSlotHtml(true);
+          bindMoveSlotHandlers();
+        }
+      });
+    }
+    const cancelPickBtn = div.querySelector('[data-cancel-pick-stop]');
+    if (cancelPickBtn) {
+      cancelPickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cancelPickOnMap();
+        const slot = div.querySelector('[data-pick-slot]');
+        if (slot) {
+          slot.outerHTML = renderMoveSlotHtml(false);
+          bindMoveSlotHandlers();
+        }
+      });
+    }
+    const searchPickBtn = div.querySelector('[data-search-pick-stop]');
+    if (searchPickBtn) {
+      searchPickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (map) map.closePopup();
+        if (els.mapSearchBox) {
+          els.mapSearchBox.classList.remove('hidden');
+          if (els.mapSearchInput) {
+            els.mapSearchInput.value = '';
+            els.mapSearchInput.focus();
+          }
+        }
+      });
+    }
+  };
+  bindMoveSlotHandlers();
+
+  return div;
+}
+
+function fitMapToStops() {
+  if (!map) return;
+  map.invalidateSize(false);
+  const stopCoords = state.stops
+    .filter((s) => s.lat != null && s.lng != null)
+    .map((s) => [s.lat, s.lng]);
+  if (stopCoords.length > 0) {
+    map.fitBounds(stopCoords, { padding: [32, 32], maxZoom: 14 });
+    return;
+  }
+  if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
+    map.setView([state.warehouse.lat, state.warehouse.lng], 12);
+  }
+}
+
+function renderList() {
+  let filtered = getFilteredStops();
+
+  const isLoadingMode = state.sortBy === 'loading';
+
+  filtered = [...filtered].sort((a, b) => {
+    if (state.sortBy === 'recommended') {
+      const da = isStopDone(a) ? 1 : 0;
+      const db = isStopDone(b) ? 1 : 0;
+      return da - db || (a.recommendedIndex || 9999) - (b.recommendedIndex || 9999);
+    }
+    if (isLoadingMode) return (b.recommendedIndex || 0) - (a.recommendedIndex || 0);
+    if (state.sortBy === 'priority') return b.priorityScore - a.priorityScore;
+    if (state.sortBy === 'interval') {
+      return (
+        parseIntervalMinutes(a.primaryInterval).end - parseIntervalMinutes(b.primaryInterval).end
+      );
+    }
+    if (state.sortBy === 'distance') return (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0);
+    return a.minOrderNum - b.minOrderNum;
+  });
+
+  // v1.041-fix: магнитная точка всегда первая в списке (сразу под баннерами)
+  if (state.magneticFocus && state.magneticTarget && state.magneticTarget.id != null) {
+    const mi = filtered.findIndex(
+      (s) => s.id === state.magneticTarget.id && !isStopClosed(s)
+    );
+    if (mi > 0) filtered.unshift(filtered.splice(mi, 1)[0]);
+  }
+
+  if (filtered.length === 0) {
+    els.stopsList.innerHTML =
+      '<div class="panel-card" style="text-align:center;color:#64748b;">Нет заказов по выбранному фильтру</div>';
+    return;
+  }
+
+  const loadingBannerHtml = isLoadingMode
+    ? `<div class="loading-banner">${ic('box')} <strong>Порядок погрузки в кузов (от глубины к двери):</strong> первыми грузите дальние точки маршрута, а первые точки доставки оставляйте ближе к выходу.</div>`
+    : '';
+
+  // Предупреждение: заказы, оформленные на адрес ПВЗ вместо самовывоза
+  const pvzStops = state.stops.filter((s) => s.pvzPoint && !isStopCancelled(s));
+  const pvzBannerHtml =
+    pvzStops.length > 0
+      ? `<div class="pvz-banner">${ic('warn')} <strong>Заказов на адрес ПВЗ: ${pvzStops.length}</strong> — клиент мог ошибиться с доставкой. ${pvzStops
+          .map((s) => `<button class="pvz-jump" data-jump-pvz="${s.id}" type="button">№${s.minOrderNum ?? s.recommendedIndex ?? '?'}</button>`)
+          .join('')}</div>`
+      : '';
+
+  els.stopsList.innerHTML =
+    pvzBannerHtml +
+    loadingBannerHtml +
+    filtered
+      .map((stop, idx) => {
+      const done = isStopDone(stop);
+      const cancelled = isStopCancelled(stop);
+      const closed = done || cancelled;
+      const color = state.intervalColors[stop.primaryInterval] || '#2563eb';
+      const navUrl =
+        stop.lat != null
+          ? `https://yandex.ru/maps/?pt=${stop.lng},${stop.lat}&z=16&l=map`
+          : `https://yandex.ru/maps/?text=${encodeURIComponent(stop.normAddress)}`;
+      const stopRisk = bestSwapRisk(stop);
+      const stopRiskHtml = stopRisk
+        ? `<div class="swap-risk-banner ${stopRisk.level === 'high' ? 'high' : 'warn'}">${ic('warn')} Риск подмены: ${escapeHtml(stopRisk.note)}</div>`
+        : '';
+
+      const badges = [];
+      stop.intervals.forEach((iv) => {
+        const c = state.intervalColors[iv] || '#2563eb';
+        badges.push(
+          `<button type="button" class="badge interval-chip-badge" data-iv-stop="${stop.id}" style="background:${c}18;color:${c};"> ${escapeHtml(shortInterval(iv))}</button>`
+        );
+      });
+      if (stop.etaMinutes != null) {
+        const tStr = formatMinutesAsTime(stop.etaMinutes);
+        if (stop.etaStatus === 'late') {
+          badges.push(`<span class="badge badge-eta badge-danger">${ic('alert')} ~${tStr} (+${stop.latenessMin}м)</span>`);
+        } else if (stop.etaStatus === 'tight') {
+          badges.push(`<span class="badge badge-eta badge-warning">${ic('clock')} ~${tStr} (впритык)</span>`);
+        } else {
+          badges.push(`<span class="badge badge-eta badge-success">${ic('clock')} ~${tStr}</span>`);
+        }
+      }
+      if (stop.isOutlier) {
+        badges.push(
+          `<span class="badge badge-danger">${ic('warn')} Вне района (${stop.distFromCenterKm?.toFixed(1)} км)</span>`
+        );
+      }
+      if (stop.priorityReasons.length > 0) {
+        badges.push(
+          `<span class="badge badge-warning">🔥 ${escapeHtml(stop.priorityReasons.join(' · '))}</span>`
+        );
+      }
+      if (stop.geocodeStatus === 'approx') {
+        badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+      }
+      if (stop.geocodeStatus === 'failed') {
+        badges.push(`<span class="badge badge-danger">${ic('question')} Адрес не найден на карте</span>`);
+      }
+      if (stop.hasReschedulePhone) {
+        badges.push(`<span class="badge badge-reschedule">${ic('repeat')} Часто переносит</span>`);
+      }
+      if (stop.pvzPoint) {
+        badges.push(
+          `<span class="badge badge-warning">${ic('warn')} Адрес ПВЗ (проверить: клиент мог ошибиться с доставкой)</span>`
+        );
+      }
+
+      const smsOrder = stop.orders.find((o) => o.phone);
+      const footCount = 1 + (smsOrder ? 1 : 0) + (stop.lat != null ? 1 : 0);
+      const footColsCls = footCount >= 3 ? '' : footCount === 2 ? ' cols-2' : ' cols-1';
+
+      const ordersHtml = stop.orders
+        .map((o) => {
+          const oDone = state.doneOrders.has(o.orderId);
+          const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
+          return `
+            <div class="order-subcard" style="${oDone ? 'opacity:0.55;' : ''}">
+              <div class="order-row-top">
+                <span class="order-client">№${o.num} · ${escapeHtml(o.client)}${
+              oResched ? ' ' + ic('repeat') : ''
+            }</span>
+                <span class="order-price">${formatMoney(o.totalPrice)} (${
+            o.totalQty
+          } шт)</span>
+              </div>
+              <div style="font-size:13px;font-weight:400;color:#475569;margin-top:2px;">
+                ${escapeHtml(o.orderId)} · ${o.packs?.length || 1} пак. · ${escapeHtml(shortInterval(o.interval))}
+                ${o.daysOnWarehouse > 0 ? ` · на складе ${o.daysOnWarehouse} дн.` : ''}
+                ${o.deliveryAttempts > 0 ? ` · попыток: ${o.deliveryAttempts}` : ''}
+              </div>
+              ${o.comment ? `<div class="order-comment">${ic('chat')} ${escapeHtml(o.comment)}</div>` : ''}
+              <div class="stop-actions" style="margin-top:6px;">
+                ${
+                  o.phone
+                    ? `<a class="btn-sm" href="${cleanPhoneHref(o.phone)}">${ic('phone')} ${escapeHtml(
+                        o.phone
+                      )}</a>`
+                    : ''
+                }
+                ${
+                  stop.orders.length > 1
+                    ? `<button class="btn-sm btn-mark-done ${oDone ? 'done-active' : ''}" data-done-order="${escapeHtml(
+            o.orderId
+          )}" type="button" style="margin-left:auto;">
+                  ${oDone ? ' ' + ic('check') + ' Доставлен' : 'Доставить'}
+                </button>`
+                    : ''
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <article class="stop-card ${stopRisk ? ('swap-' + stopRisk.level + ' ') : ''}${stop.isOutlier ? 'is-outlier' : ''} ${closed ? 'is-done' : ''} ${
+            state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
+          }" data-stop-id="${stop.id}" style="--iv-color: ${color};">
+          <div class="stop-header">
+            <div class="stop-title-wrap">
+              <span class="stop-num" style="background:${done ? '#16a34a' : cancelled ? '#94a3b8' : color};">${
+        done ? ic('check') : cancelled ? ic('x') : isLoadingMode ? idx + 1 : stop.recommendedIndex
+      }</span>
+              <div>
+                <div class="stop-address">${escapeHtml(stop.rawAddress)}</div>
+                ${stopRiskHtml}
+                <div class="stop-badges">${
+        isLoadingMode && !done
+          ? `<span class="badge badge-neutral">Погрузка №${idx + 1} · Доставка №${stop.recommendedIndex}</span>`
+          : ''
+      }${
+        state.magneticTarget && state.magneticTarget.id === stop.id
+          ? `<span class="badge" style="background:#2563eb18;color:#2563eb;">📍 Вы здесь · ~${state.magneticTarget.distanceM} м</span>`
+          : ''
+      }${badges.join('')}</div>
+              </div>
+            </div>
+          </div>
+          ${ordersHtml}
+          <div class="card-footer">
+            <div class="card-footer-main">
+              ${
+                stop.orders.length > 1
+                  ? done
+                    ? `<span class="btn-sm card-done-label">${ic('check')} Доставлено</span>`
+                    : `<button class="btn-sm btn-deliver-all" data-mark-all-list="${stop.id}" type="button">${ic('check')} Доставить все (${
+                        stop.orders.filter((o) => !state.doneOrders.has(o.orderId)).length
+                      })</button>`
+                  : `<button class="btn-sm btn-mark-done ${done ? 'done-active' : ''}" data-done-order="${escapeHtml(stop.orders[0].orderId)}" type="button">${
+                      done ? ' ' + ic('check') + ' Доставлен' : ' ' + ic('check') + ' Доставить'
+                    }</button>`
+              }
+            </div>
+            <div class="card-footer-row${footColsCls}">
+              <a class="btn-sm" href="${navUrl}" target="_blank" rel="noopener">${ic('compass')} Навигатор</a>
+              ${
+                smsOrder
+                  ? `<a class="btn-sm btn-sms" href="${buildSmsHref(smsOrder.phone, stop, smsOrder)}" title="Отправить СМС с ориентировочным временем">${ic('chat')} СМС</a>`
+                  : ''
+              }
+              ${
+                stop.lat != null
+                  ? `<button class="btn-sm" data-focus-stop="${stop.id}" type="button">${ic('pin')} На карте</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  els.stopsList.querySelectorAll('[data-done-order]').forEach((btn) => {
+    btn.addEventListener('click', () => toggleOrderDone(btn.dataset.doneOrder));
+  });
+
+  els.stopsList.querySelectorAll('[data-iv-stop]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openIntervalSheet(btn.dataset.ivStop, null);
+    });
+  });
+
+  els.stopsList.querySelectorAll('[data-focus-stop]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const stop = state.stops.find((s) => s.id === btn.dataset.focusStop);
+      if (stop && stop.lat != null) {
+        switchTab('map');
+        setTimeout(() => {
+          map.setView([stop.lat, stop.lng], 16);
+        }, 80);
+      }
+    });
+  });
+
+  els.stopsList.querySelectorAll('[data-pick-stop]').forEach((btn) => {
+    btn.addEventListener('click', () => startPickOnMap(btn.dataset.pickStop));
+  });
+
+  els.stopsList.querySelectorAll('[data-jump-pvz]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const card = els.stopsList.querySelector(`[data-stop-id="${btn.dataset.jumpPvz}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.add('pvz-flash');
+        setTimeout(() => card.classList.remove('pvz-flash'), 2400);
+      }
+    });
+  });
+
+  els.stopsList.querySelectorAll('[data-mark-all-list]').forEach((btn) => {
+    btn.addEventListener('click', () => markAllStopOrdersDone(btn.dataset.markAllList));
+  });
+}
+
+// v1.044: лёгкая перерисовка списка выбившихся адресов без пересоздания ползунка
+function buildOutliersListHtml() {
+  const outliers = state.stops
+    .filter((s) => s.isOutlier)
+    .slice()
+    .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0));
+  if (outliers.length === 0) {
+    return '<p style="font-size:13px;color:#16a34a;">' + ic('check') + ' Все заказы компактно расположены в одном районе (в пределах порога).</p>';
+  }
+  return outliers
+    .map(
+      (s) => `
+          <div class="warn-row warn-row-outlier">
+            <div style="font-weight:700;color:#dc2626;">${ic('warn')} ${escapeHtml(s.rawAddress)}</div>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              От центра района: <strong>${s.distFromCenterKm?.toFixed(1)} км</strong> · До ближайшего заказа: <strong>${s.nearestNeighborKm?.toFixed(1)} км</strong> · Заказов: ${s.orders.length} (${escapeHtml(s.intervals.join(', '))})
+            </div>
+          </div>
+        `
+    )
+    .join('');
+}
+
+function renderAnalytics() {
+  // v1.044: страховка — ошибка в аналитике не должна прерывать renderMap/renderList/renderSettings
+  try {
+    renderAnalyticsInner();
+  } catch (err) {
+    console.error('renderAnalytics failed:', err);
+    return;
+  }
+}
+
+function renderAnalyticsInner() {
+  const totalOrders = state.orders.length;
+  const totalPrice = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+  const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const outliers = state.stops.filter((s) => s.isOutlier);
+  const pvzStops = state.stops.filter((s) => s.pvzPoint && !isStopCancelled(s));
+  const failed = state.stops.filter((s) => s.geocodeStatus === 'failed');
+
+  const intervalRows = Object.entries(state.intervalColors)
+    .map(([iv, color]) => {
+      const ivOrders = state.orders.filter((o) => o.interval === iv);
+      const count = ivOrders.length;
+      const sum = ivOrders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+      return `
+        <div class="interval-stat-row">
+          <span class="interval-stat-left"><span class="dot" style="background:${color};margin-right:6px;"></span><strong>${escapeHtml(
+        iv
+      )}</strong></span>
+          <span class="interval-stat-mid">${count} зак. · ${ivOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0)} пак. · ${ivOrders.reduce((s, o) => s + (o.totalQty || 0), 0)} шт.</span>
+          <span class="interval-stat-sum">${formatMoney(sum)}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const outliersHtml =
+    outliers.length === 0
+      ? '<p style="font-size:13px;color:#16a34a;">' + ic('check') + ' Все заказы компактно расположены в одном районе (в пределах порога).</p>'
+      : outliers
+          .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0))
+          .map(
+            (s) => `
+          <div class="warn-row warn-row-outlier">
+            <div style="font-weight:700;color:#dc2626;">${ic('warn')} ${escapeHtml(s.rawAddress)}</div>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              От центра района: <strong>${s.distFromCenterKm?.toFixed(1)} км</strong> · До ближайшего заказа: <strong>${s.nearestNeighborKm?.toFixed(
+              1
+            )} км</strong> · Заказов: ${s.orders.length} (${escapeHtml(s.intervals.join(', '))})
+            </div>
+          </div>
+        `
+          )
+          .join('');
+
+  const pvzHtml =
+    pvzStops.length === 0
+      ? '<p style="font-size:13px;color:#16a34a;">' + ic('check') + ' Заказов, оформленных на адрес ПВЗ, не найдено.</p>'
+      : pvzStops
+          .slice()
+          .sort((a, b) => (a.minOrderNum ?? 0) - (b.minOrderNum ?? 0))
+          .map(
+            (s) => `
+          <div class="warn-row warn-row-pvz">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div style="font-weight:700;color:#c2410c;">${ic('box')} №${s.minOrderNum ?? s.recommendedIndex ?? '?'} — ${escapeHtml(s.rawAddress)}</div>
+              <button class="btn-sm" data-copy-pvz-stop="${s.id}" type="button">${ic('copy')} Копировать</button>
+            </div>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;">
+              ПВЗ: <strong>${escapeHtml(s.pvzPoint.address)}</strong> · Заказов: ${s.orders.length} (${escapeHtml(s.intervals.join(', '))})
+            </div>
+          </div>
+        `
+          )
+          .join('');
+
+  const failedHtml =
+    failed.length === 0
+      ? ''
+      : `
+      <div class="panel-card">
+        <h3>
+          <span>${ic('question')} Не найдены на карте (${failed.length})</span>
+          <button id="btnRetryFailed" class="btn-sm" type="button">${ic('refresh')} Повторить поиск</button>
+        </h3>
+        <p style="font-size:12px;color:#64748b;margin-bottom:8px;">
+          Эти адреса OpenStreetMap не смог определить автоматически (можно повторить или указать вручную):
+        </p>
+        ${failed
+          .map(
+            (s) =>
+              `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #f1f5f9;">
+                <span>• ${escapeHtml(s.rawAddress)}</span>
+                <button class="btn-sm" data-pick-stop="${s.id}" type="button">${ic('pin')} Указать</button>
+              </div>`
+          )
+          .join('')}
+      </div>
+    `;
+
+  const tipsHtml = (state.analysis.logisticsTips || [])
+    .map((t) => `<li class="logistics-tip-item">${escapeHtml(t)}</li>`)
+    .join('');
+
+  els.analyticsContent.innerHTML = `
+    <div class="panel-card">
+      <h3><span>${ic('compass')} Рекомендации по маршруту и логистике</span></h3>
+      <ul class="logistics-tips-list">${tipsHtml}</ul>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('chart')} Фронт работы на день</span></h3>
+      <div class="grid-cards">
+        <div class="kpi-box">
+          <div class="kpi-label">Всего адресов / заказов</div>
+          <div class="kpi-value">${state.stops.length} / ${totalOrders}</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Всего товаров</div>
+          <div class="kpi-value">${totalQty} шт</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">Общая стоимость</div>
+          <div class="kpi-value">${formatMoney(totalPrice)}</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-label">${
+            state.osrmRoute ? 'По дорогам (OSRM)' : `По прямой${state.warehouse ? ' (от склада)' : ''}`
+          }</div>
+          <div class="kpi-value">${
+            state.osrmRoute
+              ? `${state.osrmRoute.distanceKm.toFixed(1)} км · ~${state.osrmRoute.durationMin}м`
+              : `~${state.analysis.totalRouteKm.toFixed(1)} км`
+          }</div>
+        </div>
+      </div>
+      <div style="margin-top:12px;">${intervalRows}</div>
+    </div>
+
+    <div class="panel-card">
+      <h3>
+        <span>${ic('warn')} Случайные заказы (вне основного района)</span>
+        ${
+          outliers.length > 0
+            ? `<button id="btnCopyOutliers" class="btn-sm btn-sm-dark" type="button">${ic('clipboard')} Скопировать логисту</button>`
+            : ''
+        }
+      </h3>
+      <div class="slider-row" style="margin-bottom:10px;">
+        <label for="outlierSlider">Порог отклонения:</label>
+        <span class="threshold-badge" id="outlierSliderBadge">${state.outlierThresholdKm.toFixed(
+          1
+        )} км</span>
+        <input id="outlierSlider" type="range" min="1.5" max="15" step="0.5" value="${
+          state.outlierThresholdKm
+        }" />
+      </div>
+      <div id="outlierResults">${outliersHtml}</div>
+    </div>
+
+    <div class="panel-card">
+      <h3>
+        <span>${ic('box')} Заказы на адрес ПВЗ <span class="badge badge-warning">Оформлены на адрес ПВЗ</span></span>
+        ${
+          pvzStops.length > 0 || outliers.length > 0
+            ? `<button id="btnCopyPvz" class="btn-sm btn-sm-dark" type="button">${ic('clipboard')} Скопировать логисту</button>`
+            : ''
+        }
+      </h3>
+      <p style="font-size:12px;color:#64748b;margin-bottom:8px;">
+        Заказы на адрес пункта выдачи без квартиры — клиент мог ошибиться с доставкой. Если в адресе есть квартира, это жилец дома, а не ошибка.
+      </p>
+      ${pvzHtml}
+    </div>
+
+    ${failedHtml}
+
+    <div class="support-footer" style="margin-top:4px;border-top:none;padding-top:4px;">
+      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">${ic('heart')} Поддержать проект</a>
+    </div>
+  `;
+
+  const pvzMeta = () =>
+    [state.meta?.route, state.meta?.date, state.meta?.courier].filter(Boolean).join(' · ') || 'Маршрут';
+  const pvzOrdersOf = (s) => s.orders.filter((o) => !state.cancelledOrders.has(o.orderId));
+  const pvzLine = (s, o) => `• №${o.num} (${o.orderId}) — ${s.pvzPoint.address}`;
+  const buildOutliersBlock = () =>
+    [
+      `⚠️ Заказы вне основного района (${pvzMeta()}):`,
+      ...outliers
+        .slice()
+        .sort((a, b) => (b.distFromCenterKm || 0) - (a.distFromCenterKm || 0))
+        .flatMap((s) =>
+          s.orders.map(
+            (o) =>
+              `• №${o.num} (${o.orderId}) | ${s.rawAddress} | ${o.interval} | ${s.distFromCenterKm?.toFixed(
+                1
+              )} км от центра района`
+          )
+        )
+    ].join('\n');
+  const buildPvzBlock = () =>
+    [
+      `⚠️ Заказ оформлен курьером на адрес ПВЗ (возможно, клиент ошибся при выборе способа доставки) (${pvzMeta()}):`,
+      ...pvzStops.flatMap((s) => pvzOrdersOf(s).map((o) => pvzLine(s, o)))
+    ].join('\n');
+
+  const btnCopyOutliers = document.getElementById('btnCopyOutliers');
+  if (btnCopyOutliers) {
+    btnCopyOutliers.addEventListener('click', async () => {
+      const text = buildOutliersBlock();
+      try {
+        await navigator.clipboard.writeText(text);
+        btnCopyOutliers.innerHTML = ic('check') + ' Скопировано!';
+        setTimeout(() => {
+          btnCopyOutliers.innerHTML = ic('clipboard') + ' Скопировать логисту';
+        }, 2000);
+      } catch {
+        alert(text);
+      }
+    });
+  }
+
+  const btnCopyPvz = document.getElementById('btnCopyPvz');
+  if (btnCopyPvz) {
+    btnCopyPvz.addEventListener('click', async () => {
+      const blocks = [];
+      if (outliers.length > 0) blocks.push(buildOutliersBlock());
+      if (pvzStops.length > 0) blocks.push(buildPvzBlock());
+      const text = blocks.join('\n\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        btnCopyPvz.innerHTML = ic('check') + ' Скопировано!';
+        setTimeout(() => {
+          btnCopyPvz.innerHTML = ic('clipboard') + ' Скопировать логисту';
+        }, 2000);
+      } catch {
+        alert(text);
+      }
+    });
+  }
+
+  els.analyticsContent.querySelectorAll('[data-copy-pvz-stop]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const s = state.stops.find((x) => x.id === btn.dataset.copyPvzStop);
+      if (!s || !s.pvzPoint) return;
+      const orders = pvzOrdersOf(s);
+      const text =
+        orders.length === 1
+          ? `⚠️ Заказ оформлен курьером на адрес ПВЗ (возможно, клиент ошибся при выборе способа доставки): №${orders[0].num} (${orders[0].orderId}) — ${s.pvzPoint.address}`
+          : [
+              `⚠️ Заказы оформлены курьером на адрес ПВЗ (возможно, клиент ошибся при выборе способа доставки):`,
+              ...orders.map((o) => pvzLine(s, o))
+            ].join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.innerHTML = ic('check') + ' Скопировано!';
+        setTimeout(() => {
+          btn.innerHTML = ic('copy') + ' Копировать';
+        }, 2000);
+      } catch {
+        alert(text);
+      }
+    });
+  });
+
+  els.analyticsContent.querySelectorAll('[data-pick-stop]').forEach((btn) => {
+    btn.addEventListener('click', () => startPickOnMap(btn.dataset.pickStop));
+  });
+
+  const btnRetryFailed = document.getElementById('btnRetryFailed');
+  if (btnRetryFailed) {
+    btnRetryFailed.addEventListener('click', async () => {
+      const toRetry = state.stops.filter((s) => s.geocodeStatus === 'failed');
+      if (!toRetry.length) return;
+      toRetry.forEach((s) => {
+        s.geocodeStatus = 'pending';
+      });
+      if (state.geocodeAbort) state.geocodeAbort.abort();
+      const abortCtrl = new AbortController();
+      state.geocodeAbort = abortCtrl;
+      els.progressBanner.classList.remove('hidden');
+      await geocodeStops(toRetry, {
+        signal: abortCtrl.signal,
+        onProgress: (done, total, msg) => {
+          if (state.geocodeAbort !== abortCtrl) return;
+          const pct = total > 0 ? Math.round((done / total) * 100) : 100;
+          els.progressText.textContent = msg;
+          els.progressBar.style.width = `${pct}%`;
+        },
+        onStopGeocoded: () => {
+          if (state.geocodeAbort !== abortCtrl) return;
+          recalculateAnalysis();
+          renderAll();
+        }
+      });
+      els.progressBanner.classList.add('hidden');
+      recalculateAnalysis();
+      renderAll();
+      fitMapToStops();
+    });
+  }
+
+  const slider = document.getElementById('outlierSlider');
+  if (slider) {
+    slider.addEventListener('input', (e) => {
+      // v1.044: во время жеста не перерисовываем DOM целиком — только цифры и дочерний контейнер,
+      // чтобы палец не терял бегунок после первого шага 0.5 км
+      state.outlierThresholdKm = parseFloat(e.target.value);
+      recalculateAnalysis();
+      const sliderVal = `${state.outlierThresholdKm.toFixed(1)} км`;
+      const sliderBadge = document.getElementById('outlierSliderBadge');
+      if (sliderBadge) sliderBadge.textContent = sliderVal;
+      const outlierResults = document.getElementById('outlierResults');
+      if (outlierResults) outlierResults.innerHTML = buildOutliersListHtml();
+    });
+    slider.addEventListener('change', () => {
+      // при отпускании пальца: сохранение порога и полная перерисовка (бейдж «Районы» и всё остальное)
+      saveDailySession();
+      renderAll();
+    });
+  }
+}
+
+function renderSettings() {
+  if (!els.settingsContent) return;
+  const isDelivery = state.workMode === 'delivery';
+  const modePill = isDelivery
+    ? `<span class="mode-pill is-delivery">${ic('truck')} Доставка</span>`
+    : `<span class="mode-pill is-planning">${ic('clipboard')} Планирование</span>`;
+
+  els.settingsContent.innerHTML = `
+    <div class="panel-card">
+      <h3>
+        <span>⚡ Режим работы и СМС</span>
+        ${modePill}
+      </h3>
+      <p style="font-size:12px;color:#475569;margin-bottom:10px;">
+        ${
+          isDelivery
+            ? 'Сейчас активен режим доставки: в СМС подставляется расчётное время прибытия (коридор 20 мин).'
+            : 'Сейчас активен режим планирования: в СМС отправляется уточнение актуальности заказа на завтра. После первой кнопки «Доставить» режим включится автоматически.'
+        }
+      </p>
+      <button id="btnToggleWorkMode" class="btn-sm" type="button">
+        ${isDelivery ? 'Переключить на «Планирование»' : 'Переключить на «Доставка»'}
+      </button>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('warehouse')} Основной склад, выезд и примерка</span></h3>
+      <div class="warehouse-form">
+        <input
+          id="warehouseInput"
+          class="search-input"
+          type="text"
+          placeholder="Например: Пермь, ул. Героев Хасана, 105"
+          value="${escapeHtml(state.warehouse?.address || '')}"
+        />
+        <button id="btnSaveWarehouse" class="btn btn-primary" type="button">Сохранить</button>
+        ${
+          state.warehouse
+            ? `<button id="btnClearWarehouse" class="btn-sm" type="button">Сбросить</button>`
+            : ''
+        }
+      </div>
+      <label class="checkbox-row setting-row" for="chkReturnWarehouse"><span class="setting-row-text"><span>Учитывать возврат на склад в конце смены</span></span><input class="toggle-input" id="chkReturnWarehouse" type="checkbox" ${state.returnToWarehouse ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <div class="slider-row" style="margin-bottom:8px;">
+        <label style="font-size:12px;">
+          Выезд:
+          <input id="shiftStartInput" type="time" value="${formatMinutesAsTime(
+            state.shiftStartMin
+          )}" style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+        </label>
+        <label style="font-size:12px;">
+          На примерку/заказ:
+          <input id="serviceMinInput" type="number" min="1" max="60" value="${
+            state.serviceMinPerOrder
+          }" style="width:54px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" /> мин
+        </label>
+      </div>
+      <div id="warehouseStatus" class="warehouse-status">
+        ${
+          state.warehouse
+            ? `${ic('check')} Склад сохранён: <strong>${escapeHtml(state.warehouse.address)}</strong> (${state.warehouse.lat.toFixed(
+                4
+              )}, ${state.warehouse.lng.toFixed(4)})${
+                state.warehouseAutoSet
+                  ? ' · <span style="color:#2563eb;">установлен автоматически по маршрутнику</span>'
+                  : ''
+              }`
+            : 'Склад не задан. Укажите адрес, чтобы строить маршрут от утреннего выезда.'
+        }
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('eye')} Слои карты</span></h3>
+      <label class="checkbox-row setting-row" for="chkShowPvz"><span class="setting-row-text"><span>Показывать ПВЗ на карте</span></span><input class="toggle-input" id="chkShowPvz" type="checkbox" ${state.showPvz ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        17 точек самовывоза Lamoda по Перми + авто-детектор заказов, оформленных на адрес ПВЗ.
+      </p>
+    </div>
+
+    <div class="panel-card contacts-card">
+      <h3><span>${ic('phone')} Справочные номера</span></h3>
+      <div class="contact-row">
+        <span class="contact-name">КЦ Ламода</span>
+        <a class="contact-tel" href="tel:+78007006446">8 (800) 700-64-46</a>
+        <button class="btn-copy-contact" data-copy-contact="+78007006446" type="button">${ic('copy')} Копировать</button>
+      </div>
+      <div class="contact-row">
+        <span class="contact-name">Долями</span>
+        <a class="contact-tel" href="tel:+78005554224">8 (800) 555-42-24</a>
+        <button class="btn-copy-contact" data-copy-contact="+78005554224" type="button">${ic('copy')} Копировать</button>
+      </div>
+      <div class="contact-row">
+        <span class="contact-name">iBox support</span>
+        <a class="contact-tel" href="tel:+78003334526">8 (800) 333-45-26</a>
+        <button class="btn-copy-contact" data-copy-contact="+78003334526" type="button">${ic('copy')} Копировать</button>
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('warn')} Контроль подмен (Пермь · 10 записей)</span></h3>
+      <label class="checkbox-row setting-row" for="chkSwapDetector"><span class="setting-row-text"><span>Подсвечивать риск подмены в карточках и на карте</span></span><input class="toggle-input" id="chkSwapDetector" type="checkbox" ${state.swapDetector ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <details class="swap-details">
+        <summary>Показать записи базы (10)</summary>
+        ${SWAP_RISK_DB.map((r) => `<div class="swap-record"><strong>${escapeHtml(r.label)}, ${escapeHtml(r.street)}, ${escapeHtml(r.house)}${r.apt ? ' — кв. ' + escapeHtml(r.apt) : ''}</strong> — ${escapeHtml(r.note)}</div>`).join('')}
+      </details>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('pin')} Умные подсказки</span></h3>
+      <label class="checkbox-row setting-row" for="chkSmartGps"><span class="setting-row-text"><span>Умная подсказка доставки по GPS <span class="beta-badge">BETA</span></span></span><input class="toggle-input" id="chkSmartGps" type="checkbox" ${state.smartGps ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        Подсказывает закрытие точки при подъезде к адресу или при возврате в приложение. Пока выключено — геолокация не запрашивается и подсказки не показываются.
+      </p>
+      <label class="checkbox-row setting-row" for="chkMagneticFocus">
+        <span class="setting-row-text"><span>Магнитный фокус у подъезда <span class="beta-badge">BETA</span></span></span><input class="toggle-input" id="chkMagneticFocus" type="checkbox" ${state.magneticFocus ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        Тихий режим вместо всплывающего окна: в радиусе 50 м от точки подсвечивает заказ в списке и на карте.
+      </p>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('video')} Каналы команды и новости</span></h3>
+      <a href="${TELEMOST_URL}" target="_blank" rel="noopener" class="btn-telemost">
+        ${ic('video')} Перейти в Яндекс Телемост
+      </a>
+      <a href="https://max.ru/channel_laRoute" target="_blank" rel="noopener noreferrer" class="btn-telemost btn-max">
+        ${ic('chat')} Перейти в мессенджер MAX
+      </a>
+    </div>
+
+    <div class="panel-card team-card">
+      <h3><span>${ic('users')} Команда</span></h3>
+      <p class="team-credits">
+        Миша Айрумов · Рома Россомагин<br>
+        <span class="team-mental">ментальная поддержка — Лёша Усов 🙂</span>
+      </p>
+    </div>
+
+    <div class="support-footer" style="margin-top:4px;border-top:none;padding-top:4px;">
+      <a href="https://pay.cloudtips.ru/p/71862a12" target="_blank" rel="noopener" class="support-link">${ic('heart')} Поддержать проект</a>
+    </div>
+  `;
+
+  const btnToggleMode = document.getElementById('btnToggleWorkMode');
+  if (btnToggleMode) {
+    btnToggleMode.addEventListener('click', () => {
+      state.workMode = state.workMode === 'delivery' ? 'planning' : 'delivery';
+      renderAll();
+      saveDailySession();
+    });
+  }
+
+  const btnSaveWh = document.getElementById('btnSaveWarehouse');
+  const whInput = document.getElementById('warehouseInput');
+  const whStatus = document.getElementById('warehouseStatus');
+  if (btnSaveWh && whInput) {
+    btnSaveWh.addEventListener('click', async () => {
+      const addr = whInput.value.trim();
+      if (!addr) return;
+      btnSaveWh.disabled = true;
+      btnSaveWh.textContent = 'Поиск...';
+      const coords = await geocodeSingleAddress(addr);
+      btnSaveWh.disabled = false;
+      btnSaveWh.textContent = 'Сохранить';
+      if (coords) {
+        state.warehouse = { address: addr, lat: coords.lat, lng: coords.lng };
+        state.warehouseAutoSet = false;
+        saveWarehouse(state.warehouse);
+        recalculateAnalysis();
+        renderAll();
+        fitMapToStops();
+      } else if (whStatus) {
+        whStatus.innerHTML = `<span style="color:#dc2626;">Не удалось найти этот адрес на карте. Попробуйте уточнить город и улицу.</span>`;
+      }
+    });
+  }
+
+  const btnClearWh = document.getElementById('btnClearWarehouse');
+  if (btnClearWh) {
+    btnClearWh.addEventListener('click', () => {
+      state.warehouse = null;
+      saveWarehouse(null);
+      recalculateAnalysis();
+      renderAll();
+    });
+  }
+
+  const chkReturn = document.getElementById('chkReturnWarehouse');
+  if (chkReturn) {
+    chkReturn.addEventListener('change', (e) => {
+      state.returnToWarehouse = e.target.checked;
+      recalculateAnalysis();
+      // v1.041-fix: настройки не перерисовываем — иначе DOM тумблера пересоздаётся
+      // и CSS-анимация кружка обрывается (рывок вместо transition 0.2s)
+      renderStatsAndFilters();
+      renderMap();
+      renderList();
+      maybeMagneticAutoScroll();
+      renderAnalytics();
+      saveDailySession();
+    });
+  }
+
+  els.settingsContent?.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-contact]');
+    if (!copyBtn) return;
+    const value = copyBtn.dataset.copyContact || '';
+    try {
+      await navigator.clipboard.writeText(value);
+      copyBtn.innerHTML = ic('check') + ' Скопировано';
+      setTimeout(() => {
+        copyBtn.innerHTML = ic('copy') + ' Копировать';
+      }, 1800);
+    } catch {
+      copyBtn.textContent = value;
+    }
+  });
+
+  const chkPvz = document.getElementById('chkShowPvz');
+  if (chkPvz) {
+    chkPvz.addEventListener('change', (e) => {
+      state.showPvz = e.target.checked;
+      try {
+        localStorage.setItem(PVZ_STORAGE_KEY, state.showPvz ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      renderPvzLayer();
+    });
+  }
+
+  const chkSwap = document.getElementById('chkSwapDetector');
+  if (chkSwap) {
+    chkSwap.addEventListener('change', (e) => {
+      state.swapDetector = e.target.checked;
+      try {
+        localStorage.setItem(SWAP_STORAGE_KEY, state.swapDetector ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      renderList();
+      renderMap();
+    });
+  }
+
+  const chkSmartGps = document.getElementById('chkSmartGps');
+  if (chkSmartGps) {
+    chkSmartGps.addEventListener('change', (e) => {
+      state.smartGps = e.target.checked;
+      try {
+        localStorage.setItem(SMART_GPS_STORAGE_KEY, state.smartGps ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (state.smartGps) {
+        // v1.041-fix: опции взаимоисключающие — глушим магнитный фокус
+        state.magneticFocus = false;
+        try {
+          localStorage.setItem(MAGNETIC_STORAGE_KEY, '0');
+        } catch {
+          // ignore
+        }
+        const mf = document.getElementById('chkMagneticFocus');
+        if (mf) mf.checked = false;
+        setMagneticTarget(null);
+        scheduleSmartGpsCheck(true);
+      } else {
+        smartGpsHide();
+      }
+    });
+  }
+
+  const chkMagneticFocus = document.getElementById('chkMagneticFocus');
+  if (chkMagneticFocus) {
+    chkMagneticFocus.addEventListener('change', (e) => {
+      state.magneticFocus = e.target.checked;
+      try {
+        localStorage.setItem(MAGNETIC_STORAGE_KEY, state.magneticFocus ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (state.magneticFocus) {
+        // v1.041-fix: опции взаимоисключающие — глушим всплывающую подсказку GPS
+        state.smartGps = false;
+        try {
+          localStorage.setItem(SMART_GPS_STORAGE_KEY, '0');
+        } catch {
+          // ignore
+        }
+        const sg = document.getElementById('chkSmartGps');
+        if (sg) sg.checked = false;
+        smartGpsHide();
+        scheduleMagneticCheck(true);
+      } else {
+        setMagneticTarget(null);
+      }
+    });
+  }
+
+  const shiftInput = document.getElementById('shiftStartInput');
+  if (shiftInput) {
+    shiftInput.addEventListener('change', (e) => {
+      const [h, m] = (e.target.value || '09:00').split(':').map(Number);
+      if (Number.isFinite(h) && Number.isFinite(m)) {
+        state.shiftStartMin = h * 60 + m;
+        recalculateAnalysis();
+        renderAll();
+        saveDailySession();
+      }
+    });
+  }
+
+  const serviceInput = document.getElementById('serviceMinInput');
+  if (serviceInput) {
+    serviceInput.addEventListener('change', (e) => {
+      const val = parseInt(e.target.value, 10);
+      if (Number.isFinite(val) && val >= 1 && val <= 60) {
+        state.serviceMinPerOrder = val;
+        recalculateAnalysis();
+        renderAll();
+        saveDailySession();
+      }
+    });
+  }
+}
+
+// Статус-бар и светофор — только на вкладке «Карта»: на остальных бар плавно уезжает под шапку,
+// капсулы (дети бара) следуют за ним и остаются наверху
+function setBarAway(away) {
+  const bar = els.controlsBar;
+  if (!bar || bar.classList.contains('hidden')) return;
+  const strip = document.getElementById('summaryStrip');
+  if (away) {
+    if (bar.classList.contains('tab-away')) return;
+    bar.classList.remove('open');
+    bar.style.marginTop = `${-(strip.offsetHeight + 8)}px`;
+    bar.classList.add('tab-away');
+  } else {
+    if (!bar.classList.contains('tab-away')) return;
+    bar.classList.remove('tab-away');
+    bar.style.marginTop = '';
+  }
+}
+
+function switchTab(tab) {
+  if (tab !== 'map' && window.hideSummaryHint) window.hideSummaryHint();
+  state.activeTab = tab;
+  scheduleMagneticCheck(false);
+  if (tab === 'list') {
+    armMagneticAutoScroll();
+    if (state.magneticFocus && state.magneticTarget) {
+      renderList();
+      requestAnimationFrame(() => {
+        if (els.viewList && !els.viewList.classList.contains('hidden')) {
+          els.viewList.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    }
+  }
+  navSyncView(`route:${tab}`);
+  els.viewMap.classList.toggle('hidden', tab !== 'map');
+  els.viewList.classList.toggle('hidden', tab !== 'list');
+  els.viewAnalytics.classList.toggle('hidden', tab !== 'analytics');
+  els.viewSettings?.classList.toggle('hidden', tab !== 'settings');
+
+  // v1.033: шторку светофора при смене вкладки сворачиваем мгновенно (без 0.34s анимации) —
+  // при возврате на «Карту» высота бара не меняется, скачка карты нет
+  const cbar = els.controlsBar;
+  if (cbar && cbar.classList.contains('open')) {
+    cbar.classList.add('no-anim');
+    cbar.classList.remove('open');
+    requestAnimationFrame(() => requestAnimationFrame(() => cbar.classList.remove('no-anim')));
+  }
+  // v1.033: бар остаётся на «Карте» и «Маршруте» — единый слот шапки (Сводка ↔ Поиск),
+  // геометрия шапки и капсул не меняется ни на один пиксель
+  setBarAway(tab !== 'map' && tab !== 'list');
+  cbar?.classList.toggle('slot-search-on', tab === 'list');
+
+  // капсулы интервалов — только на «Карта» и «Маршрут»; на «Районах» и «Настройках»
+  // плавно уезжают под шапку, --filter-h обнуляется и контент поднимается без скачка
+  const filtersVisible = tab === 'map' || tab === 'list';
+  els.filterRow?.classList.toggle('filter-away', !filtersVisible);
+  syncOverlayPad();
+
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+
+  if (tab === 'map' && map) {
+    setTimeout(() => map.invalidateSize(), 50);
+    setTimeout(() => map.invalidateSize(), 380);
+  }
+
+  // Рекомендации всегда считаются от актуального маршрута при открытии вкладки — без кэша
+  if (tab === 'analytics') {
+    recalculateAnalysis();
+    renderAnalytics();
+  }
+}
+
+// v1.033-fix: кнопка очистки поиска в слоте шапки
+const slotSearchClear = document.getElementById('slotSearchClear');
+slotSearchClear?.addEventListener('click', () => {
+  const input = document.getElementById('searchInput');
+  if (!input) return;
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+});
+
+// ---------- v1.040: смена интервала доставки по клику ----------
+const IV_OVERRIDES_KEY = 'routemap_interval_overrides_v1';
+let ivSheetTarget = null; // { stopId, orderId }
+
+function loadIntervalOverrides() {
+  try {
+    return JSON.parse(localStorage.getItem(IV_OVERRIDES_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveIntervalOverrides() {
+  if (state.isDemoRoute || !state.orders.length) return;
+  const routeKey = getRouteProgressKey(state.meta);
+  const all = loadIntervalOverrides();
+  const map = {};
+  for (const o of state.orders) map[o.orderId] = o.interval;
+  all[routeKey] = map;
+  try {
+    localStorage.setItem(IV_OVERRIDES_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function applyIntervalOverrides(orders) {
+  const routeKey = getRouteProgressKey(state.meta);
+  const map = loadIntervalOverrides()[routeKey];
+  if (!map) return false;
+  let changed = false;
+  for (const o of orders) {
+    const iv = map[o.orderId];
+    if (iv && iv !== o.interval) {
+      o.interval = iv;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// Уникальные интервалы текущей смены без часовых (duration <= 60)
+function eligibleIntervalsOfShift() {
+  const set = new Set();
+  for (const o of state.orders) {
+    if (o.interval) set.add(o.interval);
+  }
+  return [...set]
+    .filter((iv) => parseIntervalMinutes(iv).duration > 60)
+    .sort((a, b) => {
+      const pa = parseIntervalMinutes(a);
+      const pb = parseIntervalMinutes(b);
+      return pa.start - pb.start || pa.end - pb.end;
+    });
+}
+
+function ensureIntervalSheet() {
+  let wrap = document.getElementById('intervalSheetWrap');
+  if (wrap) return wrap;
+  wrap = document.createElement('div');
+  wrap.id = 'intervalSheetWrap';
+  wrap.className = 'interval-sheet-wrap hidden';
+  wrap.innerHTML = `
+    <div class="interval-sheet-backdrop"></div>
+    <div class="interval-sheet" role="dialog" aria-label="Выбор интервала доставки">
+      <div class="interval-sheet-title">Выберите интервал доставки</div>
+      <div class="interval-sheet-list"></div>
+      <button type="button" class="interval-sheet-cancel">Отмена</button>
+    </div>
+  `;
+  wrap.querySelector('.interval-sheet-backdrop').addEventListener('click', closeIntervalSheet);
+  wrap.querySelector('.interval-sheet-cancel').addEventListener('click', closeIntervalSheet);
+  document.body.appendChild(wrap);
+  return wrap;
+}
+
+function openIntervalSheet(stopId, orderId) {
+  const options = eligibleIntervalsOfShift();
+  const stop = stopId ? state.stops.find((s) => s.id === stopId) : null;
+  const order = orderId ? state.orders.find((o) => o.orderId === orderId) : null;
+  if ((!stop && !order) || options.length === 0) return;
+  // Если выбирать не из чего (доступен только текущий) — не открываем
+  const currentSet = new Set(order ? [order.interval] : stop ? stop.intervals : []);
+  if (options.length === 1 && currentSet.has(options[0])) return;
+  ivSheetTarget = { stopId: stop ? stop.id : null, orderId: order ? order.orderId : null };
+  const wrap = ensureIntervalSheet();
+  const list = wrap.querySelector('.interval-sheet-list');
+  list.innerHTML = options
+    .map((iv) => {
+      const isCurrent = currentSet.has(iv);
+      const col = state.intervalColors[iv] || '#2563eb';
+      return `<button type="button" class="interval-sheet-option ${isCurrent ? 'current' : ''}" data-iv-pick="${escapeHtml(iv)}" style="border-left-color:${col};">${ic(isCurrent ? 'check' : 'clock')} ${escapeHtml(iv)}${isCurrent ? ' · текущий' : ''}</button>`;
+    })
+    .join('');
+  list.querySelectorAll('[data-iv-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyIntervalChoice(btn.dataset.ivPick);
+    });
+  });
+  wrap.classList.remove('hidden');
+}
+
+function applyIntervalChoice(newInterval) {
+  if (!ivSheetTarget) return;
+  const stop = ivSheetTarget.stopId ? state.stops.find((s) => s.id === ivSheetTarget.stopId) : null;
+  const order = ivSheetTarget.orderId
+    ? state.orders.find((o) => o.orderId === ivSheetTarget.orderId)
+    : null;
+  closeIntervalSheet();
+  const targets = order
+    ? state.orders.filter((o) => o.orderId === order.orderId)
+    : stop
+    ? stop.orders.slice()
+    : [];
+  if (!targets.length) return;
+  const targetStop = stop || state.stops.find((s) => s.orders.some((x) => x.orderId === order.orderId));
+  for (const o of targets) o.interval = newInterval;
+  if (targetStop) recomputeStopMetrics(targetStop);
+  state.intervalColors = buildIntervalColorMap(state.orders);
+  saveIntervalOverrides();
+  recalculateAnalysis();
+  renderAll();
+}
+
+function closeIntervalSheet() {
+  const wrap = document.getElementById('intervalSheetWrap');
+  if (wrap) wrap.classList.add('hidden');
+  ivSheetTarget = null;
+}
+
+// Event Listeners
+els.pdfInput.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    els.progressBanner.classList.remove('hidden');
+    els.progressText.textContent = `Чтение PDF: ${file.name}...`;
+    els.progressBar.style.width = '15%';
+    showCenterLoader('Загружаем маршрутный лист...', `Чтение PDF: ${file.name}`, 12);
+    const data = await parseRoutePdf(file);
+    if (!data.orders.length) {
+      throw new Error('В файле не найдено ни одного заказа.');
+    }
+    trackGoal('pdf_loaded');
+    await loadRouteData(data, true);
+  } catch (err) {
+    els.progressBanner.classList.add('hidden');
+    hideCenterLoader();
+    alert('Ошибка разбора PDF: ' + (err.message || err));
+  } finally {
+    e.target.value = '';
+  }
+});
+
+function goToHomeScreen() {
+  if (els.emptyState && !els.emptyState.classList.contains('hidden')) {
+    navSyncView('start');
+    return;
+  }
+  if (state.geocodeAbort) {
+    state.geocodeAbort.abort();
+    state.geocodeAbort = null;
+  }
+  cancelPickOnMap();
+  saveDailySession();
+  smartGpsHide();
+  els.progressBanner?.classList.add('hidden');
+  hideCenterLoader();
+  els.topbarActions?.classList.add('hidden');
+  els.controlsBar?.classList.add('hidden');
+  els.bottomNav?.classList.add('hidden');
+  els.viewMap?.classList.add('hidden');
+  els.viewList?.classList.add('hidden');
+  els.viewAnalytics?.classList.add('hidden');
+  els.viewSettings?.classList.add('hidden');
+  els.routeMeta.textContent = 'Загрузите PDF маршрутного листа';
+  updateResumeButton();
+  els.emptyState?.classList.remove('hidden');
+}
+
+if (els.brandHomeBtn) {
+  els.brandHomeBtn.addEventListener('click', goToHomeScreen);
+  els.brandHomeBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      goToHomeScreen();
+    }
+  });
+}
+
+const startDemo = () => { trackGoal('demo_loaded'); loadRouteData(DEMO_ROUTE_DATA, true, { isDemo: true }); };
+els.btnDemoEmpty.addEventListener('click', startDemo);
+if (els.btnResumeRoute) {
+  els.btnResumeRoute.addEventListener('click', resumeDailyRoute);
+}
+updateResumeButton();
+
+if (els.btnLearnerStatus) {
+  els.btnLearnerStatus.addEventListener('click', openLearnerModal);
+}
+
+// «Пробег и топливо»: настройки и сохранение (делегирование — не привязываемся к моменту создания)
+document.addEventListener('click', (e) => {
+  const t = e.target && e.target.closest ? e.target.closest('#btnMileageSettings, #btnMileageSave') : null;
+  if (!t) return;
+  if (t.id === 'btnMileageSettings') {
+    const panel = document.getElementById('mileageSettings');
+    if (panel) {
+      panel.classList.toggle('hidden');
+      t.setAttribute('aria-expanded', panel.classList.contains('hidden') ? 'false' : 'true');
+    }
+    return;
+  }
+  if (t.id === 'btnMileageSave') {
+    const cIn = document.getElementById('mileageConsumption');
+    const pIn = document.getElementById('mileagePrice');
+    const c = parseFloat(String((cIn && cIn.value) || '').replace(',', '.'));
+    const p = parseFloat(String((pIn && pIn.value) || '').replace(',', '.'));
+    mileageSaveCfg({
+      consumption: Number.isFinite(c) && c >= 1 && c <= 40 ? c : 10,
+      price: Number.isFinite(p) && p >= 1 && p <= 500 ? p : 70
+    });
+    renderMileageCard();
+  }
+});
+
+// ---------- v 1.050: карточка «Пробег и топливо» (вкладка «Районы») ----------
+const MILEAGE_CFG_KEY = 'laroute_mileage_cfg_v1';
+
+function mileageLoadCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(MILEAGE_CFG_KEY) || '{}');
+    return {
+      consumption: Number.isFinite(c.consumption) && c.consumption > 0 ? c.consumption : 10,
+      price: Number.isFinite(c.price) && c.price > 0 ? c.price : 70
+    };
+  } catch (e) { return { consumption: 10, price: 70 }; }
+}
+
+function mileageSaveCfg(cfg) {
+  try { localStorage.setItem(MILEAGE_CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* ignore */ }
+}
+
+function mileageHaversineKm(a, b) {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const la1 = (a.lat * Math.PI) / 180;
+  const la2 = (b.lat * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function mileagePlanKm() {
+  if (state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm)) return state.osrmRoute.distanceKm;
+  if (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) return state.analysis.totalRouteKm;
+  return 0;
+}
+
+// Факт: сумма пройденных сегментов от склада до последней выполненной точки
+// в рекомендованном порядке маршрута. Считается функционально по текущему
+// состоянию, поэтому откат статуса заказа пересчитывает пробег корректно,
+// а загрузка нового маршрута или его очистка обнуляют факт без отдельного сброса.
+function mileageFactKm() {
+  if (!state.stops.length) return 0;
+  const ordered = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s))
+    .slice()
+    .sort((a, b) => {
+      const ra = a.recommendedIndex != null ? a.recommendedIndex : Infinity;
+      const rb = b.recommendedIndex != null ? b.recommendedIndex : Infinity;
+      return ra - rb;
+    });
+  let lastDoneIdx = -1;
+  for (let i = 0; i < ordered.length; i++) {
+    if (isStopDone(ordered[i])) lastDoneIdx = i;
+  }
+  if (lastDoneIdx < 0) return 0;
+  let prev = (state.warehouse && state.warehouse.lat != null && state.warehouse.lng != null)
+    ? { lat: state.warehouse.lat, lng: state.warehouse.lng }
+    : null;
+  let total = 0;
+  for (let i = 0; i <= lastDoneIdx; i++) {
+    const p = { lat: ordered[i].lat, lng: ordered[i].lng };
+    if (prev) total += mileageHaversineKm(prev, p);
+    prev = p;
+  }
+  return total;
+}
+
+function renderMileageCard() {
+  const card = document.getElementById('mileageCard');
+  if (!card) return;
+  const cfg = mileageLoadCfg();
+  const noRoute = !state.meta;
+  const planKm = noRoute ? 0 : mileagePlanKm();
+  const factKm = noRoute ? 0 : mileageFactKm();
+  const planRub = (planKm / 100) * cfg.consumption * cfg.price;
+  const factRub = (factKm / 100) * cfg.consumption * cfg.price;
+  const fmtKm = (v, unknown) => unknown ? '—' : `${v.toFixed(1).replace('.', ',')} км`;
+  const elPlanKm = document.getElementById('mileagePlanKm');
+  const elPlanRub = document.getElementById('mileagePlanRub');
+  const elFactKm = document.getElementById('mileageFactKm');
+  const elFactRub = document.getElementById('mileageFactRub');
+  if (elPlanKm) elPlanKm.textContent = fmtKm(planKm, noRoute);
+  if (elPlanRub) elPlanRub.textContent = formatMoney(planRub);
+  if (elFactKm) elFactKm.textContent = fmtKm(factKm, noRoute);
+  if (elFactRub) elFactRub.textContent = formatMoney(factRub);
+  const cIn = document.getElementById('mileageConsumption');
+  const pIn = document.getElementById('mileagePrice');
+  if (cIn && document.activeElement !== cIn) cIn.value = cfg.consumption;
+  if (pIn && document.activeElement !== pIn) pIn.value = cfg.price;
+}
+
+
+let __lrResetArmed = false;
+let __lrResetTimer = null;
+
+function learnerCalibrationPct(lr) {
+  if (!lr || !lr.minSamples) return 0;
+  return Math.min(100, Math.round((lr.samples / lr.minSamples) * 100));
+}
+
+function renderLearnerModal() {
+  if (!els.learnerModal || !els.learnerModalBody) return;
+  const lr = getLearnerStats();
+  const pct = learnerCalibrationPct(lr);
+  if (els.learnerStatusBadge) {
+    els.learnerStatusBadge.textContent = lr.active ? 'Активен' : `Калибровка · ${pct}%`;
+    els.learnerStatusBadge.classList.toggle('learner-badge-ok', !!lr.active);
+    els.learnerStatusBadge.classList.toggle('learner-badge-calib', !lr.active);
+  }
+  const plural = (n, one, few, many) => {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  };
+  const fmtKmh = (v) => (isFinite(v) ? `~${Math.round(v)} км/ч` : '—');
+  const deliveredOrders = state.orders.filter((o) => state.doneOrders.has(o.orderId));
+  const totalPacks = state.orders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const deliveredPacks = deliveredOrders.reduce((s, o) => s + Math.max(1, o.packs?.length || 1), 0);
+  const totalQty = state.orders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const deliveredQty = deliveredOrders.reduce((s, o) => s + (o.totalQty || 0), 0);
+  const deliveredStops = state.stops.filter((s) => isStopDone(s)).length;
+  const totalStops = state.stops.length;
+  const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
+  const totalOrders = state.orders.length;
+  const totalSum = state.orders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+  const deliveredSum = deliveredOrders.reduce((s, o) => s + (o.totalPrice || 0), 0);
+  const kpiShort = lr.shortSamples > 0
+    ? { speed: fmtKmh(lr.shortSpeedKmh), samples: `${lr.shortSamples} ${plural(lr.shortSamples, 'замер', 'замера', 'замеров')}` }
+    : { speed: '—', samples: 'нет замеров' };
+  const kpiLong = lr.longSamples > 0
+    ? { speed: fmtKmh(lr.longSpeedKmh), samples: `${lr.longSamples} ${plural(lr.longSamples, 'замер', 'замера', 'замеров')}` }
+    : { speed: '—', samples: 'нет замеров' };
+  els.learnerModalBody.innerHTML = `
+    <div class="learner-progress-card">
+      <div class="learner-progress-head">
+        <span>Собрано замеров: <b>${lr.samples}</b> из <b>${lr.minSamples}</b></span>
+        <span class="learner-progress-pct">${pct}%</span>
+      </div>
+      <div class="learner-progress-track"><div class="learner-progress-fill" style="width: ${pct}%"></div></div>
+      <p class="learner-progress-note">Ассистент собирает замеры скорости на реальных переходах и уточняет время прибытия (ETA) под ваш темп: обеды и пробки отсеиваются и не портят расчёт.</p>
+    </div>
+    <div class="learner-kpis">
+      <div class="learner-kpi">
+        <div class="learner-kpi-title">Короткие перегоны</div>
+        <div class="learner-kpi-value">${kpiShort.speed}</div>
+        <div class="learner-kpi-sub">${kpiShort.samples}</div>
+        <div class="learner-kpi-hint">дворы / внутри района</div>
+      </div>
+      <div class="learner-kpi">
+        <div class="learner-kpi-title">Длинные перегоны</div>
+        <div class="learner-kpi-value">${kpiLong.speed}</div>
+        <div class="learner-kpi-sub">${kpiLong.samples}</div>
+        <div class="learner-kpi-hint">между районами</div>
+      </div>
+    </div>
+    <div class="learner-stats-card">
+      <div class="learner-stats-title">Статистика текущей смены</div>
+      <div class="learner-stats-row"><span>Доставлено точек</span><b>${deliveredStops} из ${totalStops}</b></div>
+      <div class="learner-stats-row"><span>Заказов / паков / вещей</span><b>${doneCount}/${totalOrders} · ${deliveredPacks}/${totalPacks} · ${deliveredQty}/${totalQty}</b></div>
+      <div class="learner-stats-row"><span>Доставлено на сумму</span><b>${formatMoney(deliveredSum)} из ${formatMoney(totalSum)}</b></div>
+      <div class="learner-stats-row"><span>Отсеяно пауз и выбросов</span><b>${lr.rejectedCount}</b></div>
+      <p class="learner-stats-note">Обеды и пробки отсеиваются автоматически — они не портят расчёт скорости.</p>
+    </div>
+  `;
+}
+
+function openLearnerModal() {
+  renderLearnerModal();
+  navOpenModal('learner');
+}
+
+function closeLearnerModal() {
+  navCloseModal('learner');
+  navConsumeIfModal('learner');
+}
+
+function resetLearnerModalBtn() {
+  __lrResetArmed = false;
+  if (__lrResetTimer) { clearTimeout(__lrResetTimer); __lrResetTimer = null; }
+  if (els.btnResetLearner) {
+    els.btnResetLearner.textContent = 'Сбросить обучение';
+    els.btnResetLearner.classList.remove('learner-reset-armed');
+  }
+}
+
+if (els.btnCloseLearner) els.btnCloseLearner.addEventListener('click', closeLearnerModal);
+if (els.btnLearnerOk) els.btnLearnerOk.addEventListener('click', closeLearnerModal);
+if (els.learnerModal) {
+  els.learnerModal.addEventListener('click', (e) => {
+    if (e.target === els.learnerModal) closeLearnerModal();
+  });
+}
+if (els.btnResetLearner) {
+  els.btnResetLearner.addEventListener('click', () => {
+    if (!__lrResetArmed) {
+      __lrResetArmed = true;
+      els.btnResetLearner.textContent = 'Точно сбросить?';
+      els.btnResetLearner.classList.add('learner-reset-armed');
+      if (__lrResetTimer) clearTimeout(__lrResetTimer);
+      __lrResetTimer = setTimeout(resetLearnerModalBtn, 4000);
+      return;
+    }
+    resetLearnerModalBtn();
+    resetLearnerStats();
+    recalculateAnalysis();
+    renderAll();
+    renderLearnerModal();
+  });
+}
+
+const cancelGeocode = () => {
+  if (state.geocodeAbort) state.geocodeAbort.abort();
+  els.progressBanner.classList.add('hidden');
+  hideCenterLoader();
+};
+els.btnCancelGeocode.addEventListener('click', cancelGeocode);
+if (els.btnCancelLoading) {
+  els.btnCancelLoading.addEventListener('click', cancelGeocode);
+}
+
+// Шторка: клик по строке-сводке раскрывает/скрывает светофор и живой статус
+const summaryStripEl = document.getElementById('summaryStrip');
+if (summaryStripEl) {
+  summaryStripEl.addEventListener('click', (e) => {
+    if (e.target.closest('button, a, input, select, label')) return;
+    els.controlsBar.classList.toggle('open');
+  });
+}
+
+els.filterRow.addEventListener('click', (e) => {
+  const pill = e.target.closest('.filter-pill');
+  if (!pill) return;
+  const filterVal = pill.dataset.filter;
+  if (filterVal === 'all') {
+    state.activeFilter = 'all';
+    state.selectedIntervals.clear();
+  } else if (['outlier', 'priority', 'undone'].includes(filterVal)) {
+    state.selectedIntervals.clear();
+    state.activeFilter = state.activeFilter === filterVal ? 'all' : filterVal;
+  } else {
+    state.activeFilter = 'all';
+    if (state.selectedIntervals.has(filterVal)) {
+      state.selectedIntervals.delete(filterVal);
+    } else {
+      state.selectedIntervals.add(filterVal);
+    }
+  }
+  renderAll();
+});
+
+els.btnToggleRoute.addEventListener('click', () => {
+  state.showRouteLine = !state.showRouteLine;
+  els.btnToggleRoute.classList.toggle('active', state.showRouteLine);
+  updateRouteButtonLabel();
+  if (state.showRouteLine) {
+    updateRoadRoute();
+  } else {
+    state.osrmRoute = null;
+    renderMap();
+    renderAnalytics();
+  }
+});
+
+els.btnCancelPick.addEventListener('click', cancelPickOnMap);
+
+els.searchInput.addEventListener('input', (e) => {
+  state.searchQuery = e.target.value;
+  renderList();
+  renderMap();
+});
+
+els.sortSelect.addEventListener('change', (e) => {
+  state.sortBy = e.target.value;
+  renderList();
+});
+
+document.querySelectorAll('.nav-tab').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+// Rotate through the 5 start-screen background patterns on each load/refresh
+(function applyStartPattern() {
+  const KEY = 'routemap_bg_pattern_idx';
+  let idx = 0;
+  try {
+    idx = (parseInt(localStorage.getItem(KEY) || '0', 10) || 0) % 5;
+    localStorage.setItem(KEY, String((idx + 1) % 5));
+  } catch {
+    idx = Math.floor(Math.random() * 5);
+  }
+  els.emptyState?.classList.add(`pattern-${idx + 1}`);
+})();
+
+// v1.031: класс standalone-режима для iOS Safari (fallback, если @media display-mode не поддерживается)
+if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
+  document.body.classList.add('pwa-standalone');
+}
+const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
+const APP_RELEASE = {
+  version: 'v 1.50.84',
+  changes: [
+    { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
+    { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
+    { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
+  { v: 'v 1.047', icon: '💡', title: 'Подсказка про светофоры', text: 'Мягкая одноразовая подсказка: нажмите на сводку, чтобы открыть светофоры интервалов на карте' },
+    { v: 'v 1.046', icon: '🌥️', title: 'Контрастный фон экранов', text: 'подложка вкладок «Маршрута», «Районов» и «Настроек» и верхняя шапка стали на пару тонов темнее — светло-пастельные карточки маршрута чётко выделяются и не сливаются; парящие капсулы интервалов и плавное растворение карточек на границах сверху и снизу сохранены' },
+    { v: 'v 1.045', icon: '🗺️', title: 'Карточка точки на карте', text: 'единый стиль с карточками маршрута: шрифт Manrope, чистый белый фон, аккуратный круглый крестик закрытия, телефон-пилюля и компактный ряд кнопок без иконок — окно стало заметно ниже' },
+    { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
+    { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
+    { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
+    { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' }
+  ]
+};
+
+const APP_RELEASE_BADGE = (() => {
+  const parts = APP_RELEASE.version.replace('v ', '').split('.');
+  const release = parts[1] || '';
+  return 'v 1.' + (release.length >= 3 ? release : '0' + release);
+})();
+
+function fillWhatsNew() {
+  if (els.whatsNewBadge) {
+    els.whatsNewBadge.textContent = `Обновление ${APP_RELEASE_BADGE}`;
+  }
+  const rel = APP_RELEASE.changes.slice(0, 10);
+  els.whatsNewList.innerHTML = rel.map((item, idx) =>
+    `<li class="changelog-card${idx === 0 ? ' changelog-latest' : ''}">` +
+    `<span class="changelog-badge">${item.v}${idx === 0 ? '<em>Актуальная</em>' : ''}</span>` +
+    `<div class="changelog-text"><strong>${item.icon} ${item.title}</strong> — ${item.text}</div></li>`
+  ).join('');
+}
+
+function openWhatsNew() {
+  if (!els.whatsNewModal || !els.whatsNewList) return;
+  fillWhatsNew();
+  els.whatsNewModal.classList.remove('hidden');
+  navOpenModal('whatsnew');
+}
+
+function initWhatsNewModal() {
+  if (!els.whatsNewModal || !els.whatsNewList) return false;
+  if (els.whatsNewBadgePill) els.whatsNewBadgePill.textContent = APP_RELEASE_BADGE;
+  // Закрытие вешаем всегда — окно можно открыть кнопкой в шапке и после «Понятно»
+  const dismiss = () => {
+    els.whatsNewModal.classList.add('hidden');
+    navConsumeIfModal('whatsnew');
+    try {
+      localStorage.setItem(SEEN_VERSION_KEY, APP_RELEASE_BADGE);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  if (!els.whatsNewModal.dataset.whatsNewBound) {
+    els.whatsNewModal.dataset.whatsNewBound = '1';
+    if (els.btnCloseWhatsNew) els.btnCloseWhatsNew.addEventListener('click', dismiss);
+    if (els.btnWhatsNewOk) els.btnWhatsNewOk.addEventListener('click', dismiss);
+    els.whatsNewModal.addEventListener('click', (e) => {
+      if (e.target === els.whatsNewModal) dismiss();
+    });
+  }
+  let seen = '';
+  try {
+    seen = localStorage.getItem(SEEN_VERSION_KEY) || '';
+  } catch {
+    // ignore storage errors
+  }
+  if (seen === APP_RELEASE_BADGE) return false;
+  openWhatsNew();
+  return true;
+}
+
+// ---------- v 1.031: системная кнопка «Назад» на Android (History API) ----------
+// Модель: pushState для модалок и загрузки маршрута; вкладки пишутся replaceState,
+// поэтому «Назад» со любой второстепенной вкладки сразу ведёт на «Карту».
+let navConsumingPop = false;
+
+function navViewOfState() {
+  return history.state && typeof history.state.view === 'string' ? history.state.view : 'start';
+}
+
+function navPush(view) {
+  if (navViewOfState() === view) return;
+  try {
+    history.pushState({ view }, '');
+  } catch (e) {
+    // история недоступна — навигация «Назад» просто не запомнится
+  }
+}
+
+function navSyncView(view) {
+  if (navViewOfState() === view) return;
+  try {
+    history.replaceState({ view }, '');
+  } catch (e) {
+    // ignore
+  }
+}
+
+function navIsModalOpen(key) {
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : key === 'learner' ? els.learnerModal : null;
+  return !!el && !el.classList.contains('hidden');
+}
+
+function navCloseModal(key) {
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : key === 'learner' ? els.learnerModal : null;
+  if (el) el.classList.add('hidden');
+}
+
+function navOpenModal(key) {
+  const el = key === 'guide' ? els.guideModal : key === 'whatsnew' ? els.whatsNewModal : key === 'learner' ? els.learnerModal : null;
+  if (!el) return;
+  el.classList.remove('hidden');
+  navPush(`modal:${key}`);
+}
+
+// Закрытие модалки кнопкой/фоном: потребить её шаг истории, чтобы следующий «Назад» не пропускал
+function navConsumeIfModal(key) {
+  if (navViewOfState() !== `modal:${key}`) return;
+  navConsumingPop = true;
+  try {
+    history.back();
+  } catch (e) {
+    navConsumingPop = false;
+  }
+}
+
+function handleAppBack() {
+  const consuming = navConsumingPop;
+  navConsumingPop = false;
+  if (consuming) return;
+
+  const view = navViewOfState();
+  // Шаг 1: открыта модалка/шторка — закрыть её
+  if (navIsModalOpen('learner')) {
+    navCloseModal('learner');
+    navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
+    return;
+  }
+  if (navIsModalOpen('guide')) {
+    navCloseModal('guide');
+    navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
+    return;
+  }
+  if (navIsModalOpen('whatsnew')) {
+    navCloseModal('whatsnew');
+    navSyncView(view.startsWith('route:') ? view : `route:${state.activeTab || 'map'}`);
+    return;
+  }
+  // Нет загруженного маршрута — мы на стартовом экране: шаг 4, не мешаем свернуть PWA
+  if (els.emptyState && !els.emptyState.classList.contains('hidden')) {
+    navSyncView('start');
+    return;
+  }
+  // Шаг 2: второстепенная вкладка — сразу на «Карту»
+  if (state.activeTab && state.activeTab !== 'map') {
+    switchTab('map');
+    navPush('route:map');
+    return;
+  }
+  // Шаг 3: «Карта» — на стартовый экран (маршрут остаётся в памяти, «Продолжить» вернёт)
+  if (view === 'start' || view.startsWith('route:')) {
+    goToHomeScreen();
+    navSyncView('start');
+    return;
+  }
+  // Шаг 4: стартовый экран — Android штатно сворачивает PWA
+}
+
+try {
+  history.replaceState({ view: 'start' }, '');
+} catch (e) {
+  // ignore
+}
+window.addEventListener('popstate', handleAppBack);
+
+// Startup release notes & support toast
+const showedWhatsNew = initWhatsNewModal();
+if (!showedWhatsNew) {
+  initSupportToast();
+}
+
+// Visual guide modal
+const openGuide = () => {
+  if (els.guideModal) els.guideModal.classList.remove('hidden');
+  navOpenModal('guide');
+  if (window.gcarReset) window.gcarReset();
+};
+const closeGuide = () => {
+  if (els.guideModal) els.guideModal.classList.add('hidden');
+  navConsumeIfModal('guide');
+};
+if (els.btnGuideTop) els.btnGuideTop.addEventListener('click', openGuide);
+if (els.btnWhatsNewEmpty) els.btnWhatsNewEmpty.addEventListener('click', openWhatsNew);
+if (els.btnGuideEmpty) els.btnGuideEmpty.addEventListener('click', openGuide);
+if (els.btnCloseGuide) els.btnCloseGuide.addEventListener('click', closeGuide);
+if (els.btnGuideOk) els.btnGuideOk.addEventListener('click', closeGuide);
+if (els.btnGuideTryDemo) {
+  els.btnGuideTryDemo.addEventListener('click', () => {
+    closeGuide();
+    startDemo();
+  });
+}
+if (els.guideModal) {
+  els.guideModal.addEventListener('click', (e) => {
+    if (e.target === els.guideModal) closeGuide();
+  });
+}
+
+// Floating map address search
+function clearMapSearchMarker() {
+  if (mapSearchMarker && map) {
+    map.removeLayer(mapSearchMarker);
+    mapSearchMarker = null;
+  }
+}
+
+async function runMapAddressSearch() {
+  const query = (els.mapSearchInput?.value || '').trim();
+  if (!query || !map) return;
+
+  if (els.btnMapSearchGo) {
+    els.btnMapSearchGo.disabled = true;
+    els.btnMapSearchGo.textContent = '...';
+  }
+  try {
+    const routeCity = state.stops.length ? detectMainCity(state.stops) : '';
+    const res = await geocodeSingleAddress(query, routeCity || 'Пермь');
+    if (!res || res.lat == null || res.lng == null) {
+      alert('Адрес не найден. Попробуйте указать город, улицу и дом (например: Уфа, Пушкина, 45/1).');
+      return;
+    }
+    clearMapSearchMarker();
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="custom-pin" style="width:30px;height:30px;background:#ef4444;border-color:#ffffff;">${ic('search')}</div>`,
+      iconSize: [30, 30],
+      iconAnchor: [15, 15]
+    });
+    mapSearchMarker = L.marker([res.lat, res.lng], { icon, zIndexOffset: 2500 }).addTo(map);
+    mapSearchMarker.bindPopup(() => {
+      const wrap = document.createElement('div');
+      wrap.className = 'popup-card';
+      const pickingStop = state.pickingStopId
+        ? state.stops.find((s) => s.id === state.pickingStopId)
+        : null;
+      wrap.innerHTML = `
+        <div class="popup-address">${ic('search')} ${escapeHtml(query)}</div>
+        <div style="font-size:12px;color:#475569;margin:4px 0 8px;">
+          ${pickingStop ? `Перенести сюда: <strong>${escapeHtml(pickingStop.normAddress)}</strong>` : 'Найденная точка на карте. Нажмите «Переместить» у нужной доставки, чтобы поставить её сюда.'}
+        </div>
+        <div class="popup-actions">
+          ${pickingStop ? '<button type="button" data-apply-search-move style="background:#16a34a;color:#fff;border-color:#16a34a;">' + ic('check') + ' Поставить сюда</button>' : ''}
+          <button type="button" data-clear-search-pin>Убрать метку</button>
+        </div>
+      `;
+      const applyBtn = wrap.querySelector('[data-apply-search-move]');
+      if (applyBtn && pickingStop) {
+        applyBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          pickingStop.lat = res.lat;
+          pickingStop.lng = res.lng;
+          pickingStop.geocodeStatus = 'manual';
+          setManualCoords(pickingStop.normAddress, res.lat, res.lng);
+          cancelPickOnMap();
+          clearMapSearchMarker();
+          recalculateAnalysis();
+          renderAll();
+          saveDailySession();
+          if (state.showRouteLine) updateRoadRoute();
+        });
+      }
+      const clearBtn = wrap.querySelector('[data-clear-search-pin]');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          clearMapSearchMarker();
+        });
+      }
+      return wrap;
+    });
+    map.setView([res.lat, res.lng], 17);
+    mapSearchMarker.openPopup();
+  } finally {
+    if (els.btnMapSearchGo) {
+      els.btnMapSearchGo.disabled = false;
+      els.btnMapSearchGo.textContent = 'Найти';
+    }
+  }
+}
+
+if (els.btnMapSearchClose && els.mapSearchBox) {
+  els.btnMapSearchClose.addEventListener('click', () => {
+    els.mapSearchBox.classList.add('hidden');
+    clearMapSearchMarker();
+  });
+}
+if (els.btnMapSearchGo) {
+  els.btnMapSearchGo.addEventListener('click', runMapAddressSearch);
+}
+if (els.mapSearchInput) {
+  els.mapSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runMapAddressSearch();
+    }
+  });
+}
+
+// ---------- v1.020: справочный слой ПВЗ (Пермь) ----------
+
+function renderPvzLayer() {
+  if (!pvzLayer) return;
+  pvzLayer.clearLayers();
+  if (!state.showPvz || !state.pvzPoints.length) return;
+  // ПВЗ пока заведены только для Перми — не рисуем поверх карт других городов
+  if (state.stops.length > 0 && detectMainCity(state.stops).toLowerCase() !== 'пермь') return;
+  for (const p of state.pvzPoints) {
+    const icon = L.divIcon({
+      className: '',
+      html: `<div class="pvz-pin" title="ПВЗ">${ic('box')}</div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11]
+    });
+    const marker = L.marker([p.lat, p.lon], { icon, zIndexOffset: -100 });
+    marker.bindPopup(
+      `<div class="popup-card pvz-popup">
+        <div class="popup-address">${ic('box')} ПВЗ${p.approx ? ' <span class="badge badge-neutral">~прибл.</span>' : ''}</div>
+        <div>${escapeHtml(p.address)}</div>
+        <div class="stop-actions" style="margin-top:8px;">
+          <button class="btn-sm" data-pvz-copy="${p.id}" type="button">${ic('copy')} Скопировать адрес</button>
+        </div>
+      </div>`
+    );
+    marker.addTo(pvzLayer);
+  }
+}
+
+function loadPvzPoints() {
+  fetch('./data/pvz_points.json')
+    .then((r) => (r.ok ? r.json() : []))
+    .then((list) => {
+      state.pvzPoints = Array.isArray(list) ? list : [];
+      renderPvzLayer();
+      // Если маршрут уже загружен — досчитать детектор ПВЗ и перерисовать
+      if (state.stops.length > 0) {
+        recalculateAnalysis();
+        renderAll();
+      }
+    })
+    .catch(() => {
+      state.pvzPoints = [];
+    });
+}
+
+// Копирование адреса ПВЗ из попапа (делегированный слушатель — попапы пересоздаются)
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-pvz-copy]');
+  if (!btn) return;
+  const p = state.pvzPoints.find((x) => x.id === btn.dataset.pvzCopy);
+  if (!p) return;
+  const done = () => {
+    btn.innerHTML = `${ic('check')} Скопировано`;
+    setTimeout(() => {
+      btn.innerHTML = `${ic('copy')} Скопировать адрес`;
+    }, 1800);
+  };
+  const fallbackCopy = () => {
+    const ta = document.createElement('textarea');
+    ta.value = p.address;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      done();
+    } catch {
+      // ignore
+    }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(p.address).then(done).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+});
+
+// ---------- v1.032: умная подсказка доставки по GPS (BETA) ----------
+// Сценарий «второго телефона»: приложение само подсказывает закрыть точку,
+// когда курьер физически у адреса. Только при включённом тумблере в Настройках.
+const SMART_GPS_RADIUS_M = 55;
+const SMART_GPS_THROTTLE_MS = 17000;
+let smartGpsLastCheckAt = 0;
+let smartGpsChecking = false;
+
+function saveGpsHiddenStops() {
+  try {
+    sessionStorage.setItem(SMART_GPS_HIDDEN_KEY, JSON.stringify([...state.gpsHiddenStops]));
+  } catch {
+    // ignore
+  }
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (x) => (x * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function smartGpsHide() {
+  const el = document.getElementById('smartGpsHint');
+  if (el) el.classList.remove('visible');
+}
+
+function shortStopAddress(stop) {
+  const raw = stop.rawAddress || stop.normAddress || '';
+  return raw
+    .replace(/,?\s*(?:кв|квартира|офис)\s*\.?\s*№?\s*[0-9]+[а-яa-z]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/,+$/, '')
+    .trim();
+}
+
+function scheduleSmartGpsCheck(force = false) {
+  if (!state.smartGps) {
+    smartGpsHide();
+    return;
+  }
+  if (!state.stops.length) {
+    smartGpsHide();
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - smartGpsLastCheckAt < SMART_GPS_THROTTLE_MS) return;
+  smartGpsLastCheckAt = now;
+  if (!navigator.geolocation || smartGpsChecking) return;
+  smartGpsChecking = true;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      smartGpsChecking = false;
+      if (pos && pos.coords) handleSmartGpsPosition(pos.coords.latitude, pos.coords.longitude);
+    },
+    () => {
+      smartGpsChecking = false;
+    },
+    { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
+  );
+}
+
+function handleSmartGpsPosition(lat, lng) {
+  if (!state.smartGps) return;
+  const active = state.stops.filter(
+    (s) => s.lat != null && s.lng != null && !isStopDone(s) && !isStopCancelled(s)
+  );
+  if (!active.length) {
+    smartGpsHide();
+    return;
+  }
+  const near = active
+    .filter((s) => haversineMeters(lat, lng, s.lat, s.lng) <= SMART_GPS_RADIUS_M)
+    .sort(
+      (a, b) =>
+        (a.recommendedIndex ?? 99999) - (b.recommendedIndex ?? 99999) ||
+        (a.minOrderNum ?? 99999) - (b.minOrderNum ?? 99999)
+    );
+  const target = near[0];
+  if (!target || state.gpsHiddenStops.has(target.id)) {
+    smartGpsHide();
+    return;
+  }
+  const k = target.recommendedIndex ?? 99999;
+  const prev = active
+    .filter((s) => s.id !== target.id && (s.recommendedIndex ?? 99999) < k)
+    .sort((a, b) => (a.recommendedIndex ?? 99999) - (b.recommendedIndex ?? 99999));
+  const prevGroup = prev.length >= 1 && prev.length <= 4 ? prev : null;
+  if (prevGroup && prevGroup.some((s) => state.gpsHiddenStops.has(s.id))) {
+    smartGpsHide();
+    return;
+  }
+  renderSmartGpsHint(target, prevGroup);
+}
+
+function renderSmartGpsHint(target, prevGroup) {
+  const el = document.getElementById('smartGpsHint');
+  if (!el) return;
+  const num = target.recommendedIndex ?? target.minOrderNum ?? '?';
+  const multi = target.orders.length > 1;
+  const remaining = target.orders.filter((o) => !state.doneOrders.has(o.orderId)).length;
+  if (remaining === 0) {
+    smartGpsHide();
+    return;
+  }
+  const addr = shortStopAddress(target);
+  const head = `<div class="smart-gps-title">${ic('pin')} Вы рядом: №${num} · ${escapeHtml(addr)}${
+    multi ? ` · ${target.orders.length} зак.` : ''
+  }</div>`;
+  const hideIds = [target.id, ...(prevGroup ? prevGroup.map((s) => s.id) : [])];
+  let actions = '';
+  let sub = '';
+  if (prevGroup) {
+    const nums = prevGroup.map((s) => `№${s.recommendedIndex ?? s.minOrderNum ?? '?'}`).join(', ');
+    sub = `<div class="smart-gps-sub">Похоже, ${
+      prevGroup.length === 1 ? 'предыдущая точка' : 'предыдущие точки'
+    } (${nums}) ${prevGroup.length === 1 ? 'уже пройдена' : 'уже пройдены'}</div>`;
+    actions = `<div class="smart-gps-actions sgp-stack">
+      <button type="button" class="btn-sm sgp-main" data-sgp-close-prev>${ic('check')} Закрыть предыдущие и №${num}</button>
+      <div class="sgp-row">
+        <button type="button" class="btn-sm sgp-soft" data-sgp-only>${ic('check')} Только №${num}</button>
+        <button type="button" class="btn-sm" data-sgp-hide>Скрыть</button>
+      </div>
+    </div>`;
+  } else {
+    actions = `<div class="smart-gps-actions">
+      <button type="button" class="btn-sm sgp-main" data-sgp-main>${
+        multi ? `${ic('check')} Доставить все (${remaining})` : `${ic('check')} Доставить`
+      }</button>
+      <button type="button" class="btn-sm" data-sgp-hide>Скрыть</button>
+    </div>`;
+  }
+  el.innerHTML = head + sub + actions;
+  const btnHide = el.querySelector('[data-sgp-hide]');
+  if (btnHide) {
+    btnHide.addEventListener('click', () => {
+      hideIds.forEach((id) => state.gpsHiddenStops.add(id));
+      saveGpsHiddenStops();
+      smartGpsHide();
+    });
+  }
+  const btnMain = el.querySelector('[data-sgp-main]');
+  if (btnMain) {
+    btnMain.addEventListener('click', () => {
+      markAllStopOrdersDone(target.id);
+      smartGpsHide();
+    });
+  }
+  const btnPrev = el.querySelector('[data-sgp-close-prev]');
+  if (btnPrev) {
+    btnPrev.addEventListener('click', () => {
+      prevGroup.forEach((s) => markAllStopOrdersDone(s.id));
+      markAllStopOrdersDone(target.id);
+      smartGpsHide();
+    });
+  }
+  const btnOnly = el.querySelector('[data-sgp-only]');
+  if (btnOnly) {
+    btnOnly.addEventListener('click', () => {
+      markAllStopOrdersDone(target.id);
+      smartGpsHide();
+    });
+  }
+  el.classList.add('visible');
+}
+
+// ---------- v1.041: магнитный фокус у подъезда (без уведомлений) ----------
+const MAGNETIC_RADIUS_M = 50;
+const MAGNETIC_ACCURACY_MAX_M = 60;
+const MAGNETIC_THROTTLE_MS = 10000;
+let magneticLastCheckAt = 0;
+let magneticChecking = false;
+let magneticAutoScrollArmed = false;
+
+function scheduleMagneticCheck(force = false) {
+  if (!state.magneticFocus) {
+    setMagneticTarget(null);
+    return;
+  }
+  if (!state.stops.length) {
+    setMagneticTarget(null);
+    return;
+  }
+  const now = Date.now();
+  if (!force && now - magneticLastCheckAt < MAGNETIC_THROTTLE_MS) return;
+  magneticLastCheckAt = now;
+  if (!navigator.geolocation || magneticChecking) return;
+  magneticChecking = true;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      magneticChecking = false;
+      if (pos && pos.coords) updateMagneticTarget(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+    },
+    () => {
+      magneticChecking = false;
+    },
+    { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
+  );
+}
+
+function updateMagneticTarget(lat, lng, accuracy) {
+  if (!state.magneticFocus) return;
+  if (accuracy != null && accuracy > MAGNETIC_ACCURACY_MAX_M) return;
+  const active = state.stops.filter(
+    (s) => s.lat != null && s.lng != null && !isStopDone(s) && !isStopCancelled(s)
+  );
+  let best = null;
+  for (const s of active) {
+    const d = haversineMeters(lat, lng, s.lat, s.lng);
+    if (d <= MAGNETIC_RADIUS_M && (!best || d < best.d)) best = { id: s.id, d };
+  }
+  setMagneticTarget(best ? { id: best.id, distanceM: Math.round(best.d) } : null);
+}
+
+function setMagneticTarget(target) {
+  const prevId = state.magneticTarget ? state.magneticTarget.id : null;
+  const nextId = target ? target.id : null;
+  state.magneticTarget = target;
+  if (prevId === nextId) return;
+  const listEl = els.viewList || els.stopsList;
+  // при сбросе цели (отошёл дальше 50 м) сохраняем позицию прокрутки,
+  // при появлении цели — армируем плавный подъём к закреплённой карточке
+  const keepScroll = !nextId && state.activeTab === 'list' && listEl ? listEl.scrollTop : null;
+  if (nextId && state.activeTab === 'list') armMagneticAutoScroll();
+  renderAll();
+  if (keepScroll != null) listEl.scrollTop = keepScroll;
+  if (nextId && state.activeTab === 'map') maybeMagneticFlyTo();
+}
+
+function armMagneticAutoScroll() {
+  magneticAutoScrollArmed = true;
+}
+
+function maybeMagneticAutoScroll() {
+  if (!magneticAutoScrollArmed || !state.magneticTarget || state.activeTab !== 'list') return;
+  const card = els.stopsList.querySelector(`[data-stop-id="${state.magneticTarget.id}"]`);
+  if (!card) return;
+  magneticAutoScrollArmed = false;
+  requestAnimationFrame(() => {
+    if (els.viewList && !els.viewList.classList.contains('hidden')) {
+      // карточка закреплена первой — прокручиваем контейнер к началу
+      els.viewList.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+}
+
+function maybeMagneticFlyTo() {
+  if (!state.magneticFocus || !state.magneticTarget || !map) return;
+  const stop = state.stops.find((s) => s.id === state.magneticTarget.id);
+  if (!stop || stop.lat == null || stop.lng == null) return;
+  // мягкое приближение: максимум +1.5 шага и не выше 15.5; если уже близко — меняем только центр
+  const curZoom = map.getZoom() || 14;
+  const targetZoom = curZoom >= 15.5 ? curZoom : Math.min(15.5, curZoom + 1.5);
+  map.flyTo([stop.lat, stop.lng], targetZoom, { animate: true, duration: 1.35, easeLinearity: 0.25 });
+}
+
+function onMagneticEntryFocus() {
+  armMagneticAutoScroll();
+  scheduleMagneticCheck(false);
+  if (state.activeTab === 'map' && state.magneticTarget) maybeMagneticFlyTo();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    scheduleSmartGpsCheck();
+    onMagneticEntryFocus();
+  }
+});
+
+window.addEventListener('focus', () => {
+  onMagneticEntryFocus();
+});
+
+loadPvzPoints();
+
+// Register Service Worker for PWA with auto-reload when a new version activates
+if ('serviceWorker' in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker
+    .register('./sw.js')
+    .then((reg) => reg.update().catch(() => {}))
+    .catch(() => {});
+}
+
+// v1.047: одноразовая подсказка «Сводка → светофоры» на карте
+(function initSummaryHint() {
+  const KEY = 'laroute_summary_hint_seen_v1';
+  let armTimer = null;
+  let hideTimer = null;
+  let tip = null;
+  let summaryHintActive = false;
+
+  function seen() {
+    try { return localStorage.getItem(KEY) === '1'; } catch (e) { return true; }
+  }
+  function markSeen() {
+    try { localStorage.setItem(KEY, '1'); } catch (e) {}
+  }
+  function clearTimers() {
+    if (armTimer) { clearTimeout(armTimer); armTimer = null; }
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+  }
+  function teardown() {
+        summaryHintActive = false;clearTimers();
+    const strip = document.querySelector('.summary-strip');
+    if (strip) strip.classList.remove('summary-hint-pulse');
+    if (tip) {
+      tip.classList.remove('summary-tip-visible');
+      const el = tip;
+      setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 250);
+      tip = null;
+    }
+  }
+  function progressModalOpen() {
+    const sel = '.route-loading, .route-loading-overlay, .center-loader, .progress-modal, .progress-overlay, .loading-overlay, #progressModal, .modal-overlay, .progress-panel, .load-overlay, .route-progress, .loader-overlay, .app-loader, .modal-backdrop';
+    for (const el of document.querySelectorAll(sel)) {
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) continue;
+      if (el.classList.contains('hidden') || el.classList.contains('is-hidden')) continue;
+      if ((el.textContent || '').indexOf('Формируем маршрут') !== -1) return true;
+    }
+    return false;
+  }
+  function mapTabActive() {
+    const panel = document.getElementById('viewMap');
+    if (!panel) return false;
+    return getComputedStyle(panel).display !== 'none';
+  }
+  function routeLoaded() {
+    return !!document.querySelector('.stop-num, .popup-order-item');
+  }
+  function summaryCollapsed() {
+    const strip = document.querySelector('.summary-strip');
+    if (!strip) return false;
+    if (strip.classList.contains('expanded') || strip.classList.contains('open') || strip.classList.contains('is-open')) return false;
+    const lights = document.querySelector('.traffic-strip, .traffic-panel, .lights-panel, .summary-lights, .interval-lights');
+    if (lights && lights.offsetParent) return false;
+    return true;
+  }
+  function showTip(strip) {
+    const old = document.querySelector('.summary-onboarding-tip');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    const rect = strip.getBoundingClientRect();
+    tip = document.createElement('div');
+    tip.className = 'summary-onboarding-tip';
+    tip.setAttribute('role', 'note');
+    tip.textContent = 'Нажмите на сводку, чтобы открыть светофоры';
+    tip.style.top = (rect.bottom + 8) + 'px';
+    tip.style.right = Math.max(12, window.innerWidth - rect.right) + 'px';
+    document.body.appendChild(tip);
+    summaryHintActive = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (tip) { tip.classList.add('summary-tip-visible'); markSeen(); } }));
+  }
+  function maybeShowSummaryHint(immediate) {
+    if (summaryHintActive) return;
+    if (seen()) { return; }
+    if (progressModalOpen()) { clearTimers(); return; }
+    if (state && state.isRouteLoading) { clearTimers(); return; }
+    const strip = document.querySelector('.summary-strip');
+    if (!strip) { clearTimers(); return; }
+    if (!mapTabActive()) { clearTimers(); return; }
+    if (!routeLoaded()) return;
+    if (!summaryCollapsed()) { clearTimers(); return; }
+    if (armTimer || hideTimer || tip) return;
+    armTimer = setTimeout(() => {
+      armTimer = null;
+      if (seen()) return;
+      if (!mapTabActive() || !summaryCollapsed() || progressModalOpen() || (state && state.isRouteLoading)) return;
+      showTip(strip);
+      strip.classList.add('summary-hint-pulse');
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      hideTimer = setTimeout(() => {
+        hideTimer = null;
+        teardown();
+      }, 7000);
+    }, immediate ? 0 : 1200);
+  }
+  document.addEventListener('click', (e) => {
+    if (seen()) return;
+    if (e.target.closest('.summary-strip')) {
+      clearTimers();
+      const strip = document.querySelector('.summary-strip');
+      if (strip) strip.classList.remove('summary-hint-pulse');
+      if (tip) { tip.classList.remove('summary-tip-visible'); const el = tip; setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 200); tip = null; }
+      markSeen();
+      return;
+    }
+    if (e.target.closest('.bottom-nav, .topbar, [data-view], .nav-btn, .view-switch, .tab-btn')) {
+      setTimeout(maybeShowSummaryHint, 60);
+    }
+  }, true);
+  let moTimer = null;
+  if (window.MutationObserver) {
+    const mo = new MutationObserver(() => {
+      if (moTimer) return;
+      moTimer = setTimeout(() => { moTimer = null; maybeShowSummaryHint(); }, 80);
+    });
+    mo.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['class', 'style', 'hidden'] });
+  }
+  window.maybeShowSummaryHint = maybeShowSummaryHint;
+  window.hideSummaryHint = teardown;
+})();
+
+/* ================= Онбординг-гид «Как пользоваться» (v 1.048) ================= */
+(function initGuideCarousel() {
+  const SLIDES = [
+    { t: 'Загрузка маршрута из PDF',
+      x: 'Выберите PDF маршрутного листа — приложение само разберёт адреса, квартиры, пакеты, суммы и комментарии. Хотите проверить функции без файла — жмите «Посмотреть на демо-данных».',
+      ill: '<div class="gi-card gi-pdf"><span class="gi-ico">📄</span><span>МЛ 12.12.pdf</span></div><div class="gi-arrow">↓</div><div class="gi-card gi-rows"><div class="gi-row"><span>ул. Ленина, 14–22</span><b>2 пак</b></div><div class="gi-row"><span>Комсомольский пр., 7к2</span><b>3 пак</b></div><div class="gi-row dim"><span>ул. Садовая, 3</span><b>1 пак</b></div></div>' },
+    { t: 'Карта и светофоры интервалов',
+      x: 'Каждая волна доставки имеет свой цвет на карте. Нажмите на верхнюю плашку «Сводка» — раскроются светофоры интервалов, где можно отфильтровать нужные окна доставки.',
+      ill: '<div class="gi-sum-chip">Сводка · 9–13 · 5 точек</div><div class="gi-lights"><i style="background:#2563eb"></i><i style="background:#9333ea"></i><i style="background:#e11d48"></i><i style="background:#0d9488"></i><i style="background:#d97706"></i></div><div class="gi-map-hint">Каждая волна — свой цвет на карте</div>' },
+    { t: 'Виды маркеров на карте',
+      x: 'На карте форма и размер точки сразу подсказывают тип доставки: обычный кружок — один заказ на адрес, увеличенный кружок с цифрой — несколько заказов в один дом, а квадратный маркер выделяет доставку в точный час.',
+      ill: '<div class="gi-pair"><div class="gi-tile"><span style="display:inline-block;width:16px;height:16px;border-radius:50%;background:#2563eb"></span><b>1 заказ</b></div><div class="gi-tile"><span style="display:inline-block;width:28px;height:28px;border-radius:50%;background:#2563eb;color:#fff;font-size:13px;font-weight:800;line-height:28px;text-align:center">3</span><b>Несколько заказов</b></div><div class="gi-tile"><span style="display:inline-block;width:14px;height:14px;border-radius:4px;background:#e11d48"></span><b>Точный час</b></div></div><div class="gi-map-hint">Форма и размер точки — тип доставки</div>' },
+    { t: 'Режимы: Планирование и Доставка',
+      x: 'Режимы переключаются автоматически. После загрузки PDF включается „Планирование“: доступна кнопка „Удалить“ лишнюю точку и шаблон СМС с уточнением актуальности заказа на завтра. Как только вы нажимаете первую кнопку „Доставить“, режим переходит в „Доставку“ — появляется кнопка „Отменить“ заказ и шаблон СМС со временем прибытия.',
+      ill: '<div class="gi-pair"><div class="gi-tile"><span>📋</span><b>Планирование<br><span style="font-weight:500;font-size:10.5px;color:#475569">Удалить точку<br>СМС на завтра</span></b></div><div class="gi-tile"><span>🚚</span><b>Доставка<br><span style="font-weight:500;font-size:10.5px;color:#475569">Отменить заказ<br>СМС о прибытии</span></b></div></div><div class="gi-map-hint">Планирование — до выезда, Доставка — на линии</div>' },
+    { t: 'Умная очередность объезда',
+      x: 'Планировщик выстраивает оптимальный порядок точек и перехватывает срочные часовые интервалы (например, 11–12) — порядок формируется в том числе для расчёта примерного времени прибытия (ETA) к каждому клиенту.',
+      ill: '<div class="gi-route"><span class="gi-pt">1</span><span class="gi-ln"></span><span class="gi-pt">2</span><span class="gi-ln"></span><span class="gi-pt">3</span><span class="gi-ln"></span><span class="gi-pt">4</span></div><div class="gi-badges"><span class="gi-badge" style="background:#e11d48">11–12</span><span class="gi-badge" style="background:#0d9488">9–13</span></div><div class="gi-map-hint">Срочные интервалы — первыми</div>' },
+    { t: 'Всё под рукой в карточке заказа',
+      x: 'В один тап — навигатор, готовое СМС клиенту или просмотр точки на карте. Нажатие на цветной бейдж интервала (кроме часовых) позволяет сменить окно доставки, а поиск находит «12-34» даже по запросу «1234».',
+      ill: '<div class="gi-order"><div class="gi-ord-top"><span class="gi-badge" style="background:#ffe4e6;color:#be123c">11–12</span><span class="gi-ord-addr">ул. Садовая, 3 · кв. 34</span></div><div class="gi-ord-btns"><span class="gi-mini">Нав.</span><span class="gi-mini">SMS</span><span class="gi-mini">На карте</span></div></div><div class="gi-map-hint">Бейдж интервала — смена окна доставки</div>' },
+    { t: 'Районы, ПВЗ и далёкие точки',
+      x: 'Вкладка «Районы» показывает фронт работы на день: подсвечивает заказы на адрес ПВЗ и находит случайные заказы в стороне — радиус подбирается плавным ползунком.',
+      ill: '<div class="gi-pills"><span class="gi-pill">ПВЗ · 3 заказа</span><span class="gi-pill warn">В стороне · 1</span></div><div class="gi-slider"><span class="gi-track"><i class="gi-knob"></i></span><span class="gi-slide-lbl">радиус</span></div><div class="gi-map-hint">Плавный ползунок радиуса поиска</div>' },
+    { t: 'Безопасность и магнитный фокус',
+      x: 'Детектор подскажет, если по адресу или клиенту были случаи подмены вещей. При возврате в приложение у подъезда (в радиусе 50 м) нужный заказ сам поднимется наверх — включается в Настройках. Телефоны КЦ Ламода, Долями и iBox всегда под рукой.',
+      ill: '<div class="gi-pair"><div class="gi-tile"><span>🛡️</span><b>Безопасность</b></div><div class="gi-tile"><span>🧲</span><b>Магнитный фокус</b></div></div><div class="gi-map-hint">Радиус 50 м — заказ сам наверх</div>' },
+    { t: 'Работает как приложение даже без сети',
+      x: 'В меню браузера выберите «Установить приложение» или «Добавить на гл. экран» — laRoute запустится без адресной строки, маршрут сохранится в телефоне и будет работать даже в лифте без связи.',
+      ill: '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 18px 18px 18px;width:100%;gap:10px"><div class="empty-brand-logo" aria-label="laRoute"> <span class="la-wordmark la-wordmark-hero"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> </div> <h2>Твой <span class="slogan-accent">support</span> на маршруте</h2><div class="gi-map-hint" style="margin-top:2px">Хорошей смены!</div></div>' }
+  ];
+  const modal = document.getElementById('guideModal');
+  if (!modal) return;
+  const card = modal.querySelector('.guide-card');
+  if (!card) return;
+  card.classList.add('gcar-card');
+  card.innerHTML = '<button class="gcar-x" id="gcarClose" type="button" aria-label="Закрыть">✕</button>'
+    + '<div class="gcar-ill"><div class="gi-col gi-in" id="gcarIll"></div></div>'
+    + '<div class="gcar-body">'
+    + '<div class="gcar-dots" id="gcarDots"></div>'
+    + '<h2 class="gcar-title" id="guideModalTitle"></h2>'
+    + '<p class="gcar-text" id="gcarText"></p>'
+    + '</div>'
+    + '<div class="gcar-nav">'
+    + '<button class="gcar-btn gcar-btn-back" id="gcarPrev" type="button">Назад</button>'
+    + '<button class="gcar-btn gcar-btn-next" id="gcarNext" type="button">Далее</button>'
+    + '</div>';
+  let gIdx = 0;
+  // v1.050-fix: точки строим один раз; при смене слайда меняем только классы,
+  // иначе CSS transition не срабатывает (узел рождается сразу с финальными стилями)
+  const dotsHost = document.getElementById('gcarDots');
+  dotsHost.innerHTML = SLIDES.map((_, i) => '<button class="gcar-dot" type="button" aria-label="Слайд ' + (i + 1) + ' из 9"></button>').join('');
+  dotsHost.querySelectorAll('.gcar-dot').forEach((d, i) => d.addEventListener('click', () => { gIdx = i; render(); }));
+  let tX = 0;
+  let tY = 0;
+  function render() {
+    const s = SLIDES[gIdx];
+    const iEl = document.getElementById('gcarIll');
+    iEl.innerHTML = s.ill;
+    document.getElementById('guideModalTitle').textContent = s.t;
+    document.getElementById('gcarText').textContent = s.x;
+    const dotsWrap = document.getElementById('gcarDots');
+    dotsWrap.querySelectorAll('.gcar-dot').forEach((d, i) => d.classList.toggle('active', i === gIdx));
+    const prevBtn = document.getElementById('gcarPrev');
+    prevBtn.disabled = gIdx === 0;
+    prevBtn.style.display = gIdx === 0 ? 'none' : '';
+    document.getElementById('gcarNext').textContent = gIdx === SLIDES.length - 1 ? 'Понятно, в работу!' : 'Далее';
+  }
+  function nextSlide() {
+    if (gIdx < SLIDES.length - 1) { gIdx++; render(); } else { closeGuide(); }
+  }
+  function prevSlide() {
+    if (gIdx > 0) { gIdx--; render(); }
+  }
+  card.addEventListener('touchstart', (e) => {
+    tX = e.touches[0].clientX;
+    tY = e.touches[0].clientY;
+  }, { passive: true });
+  card.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - tX;
+    const dy = e.changedTouches[0].clientY - tY;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) nextSlide();
+      else prevSlide();
+    }
+  });
+  document.getElementById('gcarClose').addEventListener('click', closeGuide);
+  document.getElementById('gcarPrev').addEventListener('click', prevSlide);
+  document.getElementById('gcarNext').addEventListener('click', nextSlide);
+  window.gcarReset = () => {gIdx = 0; render(); };
+  render();
+})();

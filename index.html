@@ -49,7 +49,7 @@
     <header class="topbar">
       <div id="brandHomeBtn" class="brand">
         <div class="brand-text">
-          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.49.83</span></h1>
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.50.84</span></h1>
           <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
@@ -197,6 +197,38 @@
 
       <!-- Analytics / Outliers View -->
       <section id="viewAnalytics" class="view-panel view-scroll hidden">
+  
+  <div class="mileage-card" id="mileageCard">
+    <div class="mileage-head">
+      <div class="mileage-titles">
+        <div class="mileage-title">Пробег и топливо</div>
+        <div class="mileage-sub">план по маршруту · факт смены</div>
+      </div>
+      <button id="btnMileageSettings" class="mileage-gear" type="button" aria-label="Параметры авто" aria-expanded="false">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2"></circle>
+          <path d="M19.4 15a1.7 1.7 0 00.34 1.87l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.87-.34 1.7 1.7 0 00-1.03 1.56V21a2 2 0 11-4 0v-.09A1.7 1.7 0 008.9 19.3a1.7 1.7 0 00-1.87.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.7 1.7 0 00.34-1.87 1.7 1.7 0 00-1.56-1.03H3a2 2 0 110-4h.09A1.7 1.7 0 004.7 8.9a1.7 1.7 0 00-.34-1.87l-.06-.06a2 2 0 112.83-2.83l.06.06a1.7 1.7 0 001.87.34h.09A1.7 1.7 0 009.2 3.1V3a2 2 0 114 0v.09a1.7 1.7 0 001.03 1.56 1.7 1.7 0 001.87-.34l.06-.06a2 2 0 112.83 2.83l-.06.06a1.7 1.7 0 00-.34 1.87v.09c.26.58.84.96 1.47.96H21a2 2 0 110 4h-.09a1.7 1.7 0 00-1.51.94z"></path>
+        </svg>
+      </button>
+    </div>
+    <div class="mileage-grid">
+      <div class="mileage-col is-plan">
+        <div class="mileage-col-title">План</div>
+        <div class="mileage-km"><b id="mileagePlanKm">—</b></div>
+        <div class="mileage-rub"><b id="mileagePlanRub">0 ₽</b></div>
+      </div>
+      <div class="mileage-col is-fact">
+        <div class="mileage-col-title">Факт</div>
+        <div class="mileage-km"><b id="mileageFactKm">—</b></div>
+        <div class="mileage-rub"><b id="mileageFactRub">0 ₽</b></div>
+      </div>
+    </div>
+    <div class="mileage-settings hidden" id="mileageSettings">
+      <label class="mileage-field"><span>Расход, л/100 км</span><input id="mileageConsumption" type="number" min="1" max="40" step="0.5" inputmode="decimal"></label>
+      <label class="mileage-field"><span>Цена топлива, ₽/л</span><input id="mileagePrice" type="number" min="1" max="500" step="1" inputmode="decimal"></label>
+      <button id="btnMileageSave" class="btn btn-secondary mileage-save" type="button">Сохранить</button>
+    </div>
+  </div>
         <div id="analyticsContent" class="analytics-content"></div>
       </section>
 
@@ -433,7 +465,7 @@
     <div class="guide-card whats-new-card">
       <div class="guide-header whats-new-header">
         <div>
-          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.049</span>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.050</span>
           <h2 id="whatsNewTitle">Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
         </div>
         <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
