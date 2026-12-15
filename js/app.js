@@ -547,6 +547,8 @@ function toggleOrderDone(orderId) {
     state.doneOrders.add(orderId);
   }
   saveDoneOrders();
+  if (!wasDone) markDoneAt(orderId);
+  else clearDoneAt(orderId);
 
   if (!wasDone) {
     state.workMode = 'delivery';
@@ -613,7 +615,9 @@ function markAllStopOrdersDone(stopId) {
   const stop = state.stops.find((s) => s.id === stopId);
   if (!stop) return;
   for (const o of stop.orders) {
+    const wasDoneAll = state.doneOrders.has(o.orderId);
     state.doneOrders.add(o.orderId);
+    if (!wasDoneAll) markDoneAt(o.orderId);
   }
   state.workMode = 'delivery';
   saveDoneOrders();
@@ -3158,6 +3162,205 @@ document.addEventListener('click', (e) => {
   }
 });
 
+// ---------- v1.050: скрытая выгрузка среза для анализа (5 тапов или удержание версии) ----------
+const DONE_AT_KEY = 'laroute_done_at_v1';
+
+function loadDoneAtMap() {
+  try {
+    const m = JSON.parse(localStorage.getItem(DONE_AT_KEY) || '{}');
+    return m && typeof m === 'object' ? m : {};
+  } catch (e) { return {}; }
+}
+
+function saveDoneAtMap(map) {
+  try { localStorage.setItem(DONE_AT_KEY, JSON.stringify(map)); } catch (e) { /* ignore */ }
+}
+
+function markDoneAt(orderId) {
+  const map = loadDoneAtMap();
+  map[orderId] = Date.now();
+  saveDoneAtMap(map);
+}
+
+function clearDoneAt(orderId) {
+  const map = loadDoneAtMap();
+  if (Object.prototype.hasOwnProperty.call(map, orderId)) {
+    delete map[orderId];
+    saveDoneAtMap(map);
+  }
+}
+
+function dumpPad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function dumpToast(msg) {
+  try {
+    const t = document.createElement('div');
+    t.className = 'dump-toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('show'));
+    setTimeout(() => {
+      t.classList.remove('show');
+      setTimeout(() => t.remove(), 350);
+    }, 3200);
+  } catch (e) { /* ignore */ }
+}
+
+function buildDumpSlice() {
+  const cfg = mileageLoadCfg();
+  const now = new Date();
+  const lines = [];
+  lines.push('laRoute dump ' + APP_RELEASE.version);
+  lines.push('Срез: ' + now.getFullYear() + '-' + dumpPad2(now.getMonth() + 1) + '-' + dumpPad2(now.getDate()) + ' ' + dumpPad2(now.getHours()) + ':' + dumpPad2(now.getMinutes()));
+  lines.push('Режим: ' + (state.workMode || '?') + (state.isDemoRoute ? ' (демо)' : ''));
+  lines.push('');
+
+  // Секция 1 — пробег и топливо
+  const planKm = mileagePlanKm();
+  const factKm = mileageFactKm();
+  const planRub = (planKm / 100) * cfg.consumption * cfg.price;
+  const factRub = (factKm / 100) * cfg.consumption * cfg.price;
+  const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
+  const doneStopsCount = state.stops.filter((s) => isStopDone(s) && !isStopCancelled(s)).length;
+  const totalStopsCount = state.stops.filter((s) => !isStopCancelled(s)).length;
+  lines.push('=== 1. Пробег и топливо (план и факт) ===');
+  lines.push('Параметры авто: расход ' + cfg.consumption + ' л/100 км, цена ' + cfg.price + ' ₽/л');
+  lines.push('План: ' + planKm.toFixed(1).replace('.', ',') + ' км · ' + formatMoney(planRub));
+  lines.push('Факт: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + formatMoney(factRub));
+  lines.push('Заказы: выполнено ' + doneCount + ' из ' + state.orders.length);
+  lines.push('Точки: закрыто ' + doneStopsCount + ' из ' + totalStopsCount);
+  lines.push('');
+
+  // Секция 2 — фактический порядок объезда
+  lines.push('=== 2. Фактический порядок объезда точек ===');
+  const doneAtMap = loadDoneAtMap();
+  const doneRows = [];
+  const unlabeledRows = [];
+  const plannedRows = [];
+  const cancelledRows = [];
+  for (const s of state.stops) {
+    const meta = 'план#' + (s.recommendedIndex != null ? s.recommendedIndex : '—') + ' · ' + (s.normAddress || s.address || '(адрес не определён)') + ' · ' + (s.primaryInterval || '—') + ' (' + s.orders.length + ' зак.)';
+    if (isStopCancelled(s)) {
+      cancelledRows.push(meta);
+    } else if (isStopDone(s)) {
+      let t = Infinity;
+      for (const o of s.orders) {
+        const v = doneAtMap[o.orderId];
+        if (typeof v === 'number' && v < t) t = v;
+      }
+      if (Number.isFinite(t)) {
+        const d = new Date(t);
+        doneRows.push({ meta, t: dumpPad2(d.getHours()) + ':' + dumpPad2(d.getMinutes()) });
+      } else {
+        unlabeledRows.push(meta);
+      }
+    } else {
+      plannedRows.push(meta);
+    }
+  }
+  doneRows.sort((a, b) => a.t.localeCompare(b.t));
+  let n = 0;
+  for (const r of doneRows) {
+    n++;
+    lines.push('[' + dumpPad2(n) + '] ' + r.t + ' · ' + r.meta + ' · выполнено');
+  }
+  for (const meta of unlabeledRows) {
+    n++;
+    lines.push('[' + dumpPad2(n) + '] —:— · ' + meta + ' · выполнено ранее (без метки закрытия)');
+  }
+  for (const meta of plannedRows) {
+    n++;
+    lines.push('[' + dumpPad2(n) + '] —:— · ' + meta + ' · в плане');
+  }
+  for (const meta of cancelledRows) {
+    n++;
+    lines.push('[' + dumpPad2(n) + '] —:— · ' + meta + ' · отменено/удалено');
+  }
+  lines.push('');
+
+  // Секция 3 — состояние «мозга»
+  lines.push('=== 3. Состояние «мозга» (routeLearner) ===');
+  try {
+    const stats = getLearnerStats();
+    lines.push('Сводка: ' + JSON.stringify(stats));
+  } catch (e) {
+    lines.push('Сводка: недоступна');
+  }
+  const learnerKeys = Object.keys(localStorage).filter((k) => /learner/i.test(k) && !/geo/i.test(k));
+  if (!learnerKeys.length) lines.push('Ключи routeLearner: не найдены');
+  for (const k of learnerKeys) {
+    const raw = localStorage.getItem(k) || '';
+    lines.push('');
+    lines.push('Ключ: ' + k + ' (длина ' + raw.length + ' симв.)');
+    try {
+      lines.push(JSON.stringify(JSON.parse(raw), null, 2));
+    } catch (e) {
+      lines.push(raw);
+    }
+  }
+  lines.push('');
+  lines.push('=== Конец среза ===');
+  return lines.join('\n');
+}
+
+function dumpDownload() {
+  const text = buildDumpSlice();
+  const now = new Date();
+  const fname = 'laroute_dump_' + now.getFullYear() + '-' + dumpPad2(now.getMonth() + 1) + '-' + dumpPad2(now.getDate()) + '_' + dumpPad2(now.getHours()) + '-' + dumpPad2(now.getMinutes()) + '.txt';
+  try {
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) { /* ignore */ }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      dumpToast('Срез выгружен: ' + fname + ' · скопирован в буфер');
+    }).catch(() => {
+      dumpToast('Срез выгружен: ' + fname);
+    });
+  } else {
+    dumpToast('Срез выгружен: ' + fname);
+  }
+}
+
+(function initDumpTrigger() {
+  const ver = document.getElementById('appVersion');
+  const btn = document.getElementById('btnDumpSlice');
+  if (!ver || !btn) return;
+  let taps = 0;
+  let tapTimer = null;
+  let holdTimer = null;
+  const reveal = () => {
+    taps = 0;
+    if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    btn.classList.remove('hidden');
+  };
+  ver.addEventListener('click', () => {
+    taps++;
+    if (taps >= 5) { reveal(); return; }
+    if (tapTimer) clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => { taps = 0; }, 2500);
+  });
+  ver.addEventListener('pointerdown', () => {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(reveal, 1200);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => ver.addEventListener(ev, () => {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+  }));
+  btn.addEventListener('click', dumpDownload);
+})();
+
+
 // ---------- v 1.050: карточка «Пробег и топливо» (вкладка «Районы») ----------
 const MILEAGE_CFG_KEY = 'laroute_mileage_cfg_v1';
 
@@ -3455,7 +3658,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.50.84',
+  version: 'v 1.50.85',
   changes: [
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
