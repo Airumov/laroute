@@ -2,7 +2,7 @@
 // 1) Instant local offline database for Perm & Kondratovo (44,995 houses)
 // 2) Online fallback (ArcGIS -> Nominatim) for rare/new buildings
 
-const CACHE_KEY = 'routemap_geo_cache_v16';
+const CACHE_KEY = 'routemap_geo_cache_v17'; // v17: сброс приближений «центр улицы», закэшированных до findNearestHouseInMap
 const MANUAL_CACHE_KEY = 'routemap_manual_geo_v1';
 const CITY_CACHE_KEY = 'routemap_city_bounds_v3';
 
@@ -165,10 +165,53 @@ function findHouseInMap(houses, targetHouse) {
   for (let i = 0; i < variants.length; i++) {
     const v = variants[i];
     if (v && houses[v]) {
-      return { lat: houses[v][0], lng: houses[v][1], isExact: i < 2 };
+      return { lat: houses[v][0], lng: houses[v][1], isExact: i < 2, matchedHouse: i === 2 ? v : '' };
     }
   }
   return null;
+}
+
+// Ближайший известный дом по числовому номеру на этой же улице: новый дом/корпус
+// ставится рядом с реальной улицей, а не улетает в центр одноимённой улицы города
+function findNearestHouseInMap(houses, targetHouse) {
+  if (!houses || !targetHouse) return null;
+  const m = normalizeHouse(targetHouse).match(/^(\d+)/);
+  if (!m) return null;
+  const targetNum = parseInt(m[1], 10);
+  let bestKey = '';
+  let bestPt = null;
+  let bestDiff = Infinity;
+  for (const key of Object.keys(houses)) {
+    const km = key.match(/^(\d+)(?!\d)/);
+    if (!km) continue;
+    const num = parseInt(km[1], 10);
+    if (num === targetNum) continue; // базовый номер уже проверен в findHouseInMap
+    const diff = Math.abs(num - targetNum);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestKey = key;
+      bestPt = houses[key];
+    }
+  }
+  if (!bestPt) return null;
+  return {
+    lat: bestPt[0],
+    lng: bestPt[1],
+    isExact: false,
+    approx: 'nearest_house',
+    approxHouse: bestKey,
+    geoFrom: 'local_db_nearest'
+  };
+}
+
+// Пометка локального попадания: ближайший дом вместо точного — это приближение
+function markLocalHit(hit) {
+  if (hit && !hit.isExact && hit.matchedHouse) {
+    hit.approx = 'nearest_house';
+    hit.approxHouse = hit.matchedHouse;
+    hit.geoFrom = 'local_db_nearest';
+  }
+  return hit;
 }
 
 function getStreetCenterFromMap(houses) {
@@ -181,7 +224,13 @@ function getStreetCenterFromMap(houses) {
 export async function lookupLocalDb(rawAddress, mainCity) {
   const clean = normalizeAddressForGrouping(rawAddress);
   const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
-  const cityRaw = (parts[0] || mainCity || '').toLowerCase().replace(/ё/g, 'е').replace(/^деревня\s+|^село\s+/i, '').trim();
+  const cityRaw = (parts[0] || mainCity || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    // «д. Кондратово» / «деревня Кондратово» -> «кондратово» — тот же ключ базы
+    .replace(/^(?:деревня|село|поселок|пос|пгт|дер)\s+/i, '')
+    .replace(/^(?:д|с|п|пгт)\.\s*/i, '')
+    .trim();
   const db = await ensureCityDb(cityRaw, await getLocalDb());
   if (!db) return null;
   const streetPart = parts[1] || '';
@@ -203,13 +252,24 @@ export async function lookupLocalDb(rawAddress, mainCity) {
 
   let fallbackStreet = null;
 
-  // 1. Direct key lookup across all candidate keys (check exact house in ALL before falling back)
+  // 1. Direct key lookup: точный дом ищем во ВСЕХ ключах-кандидатах
+  const matchedMaps = [];
   for (const k of candidateKeys) {
     const houses = db.get(k);
     if (houses) {
+      matchedMaps.push(houses);
       const hit = findHouseInMap(houses, housePart);
-      if (hit) return hit;
+      if (hit) return markLocalHit(hit);
       if (!fallbackStreet) fallbackStreet = getStreetCenterFromMap(houses);
+    }
+  }
+
+  // 1б. Точного дома нет — ближайший известный дом по числовому номеру на этой
+  // же улице в этом же н.п., до обращения к онлайн-геокодерам
+  if (housePart) {
+    for (const houses of matchedMaps) {
+      const near = findNearestHouseInMap(houses, housePart);
+      if (near) return near;
     }
   }
 
@@ -218,6 +278,7 @@ export async function lookupLocalDb(rawAddress, mainCity) {
   if (!fallbackStreet) {
     const tokens = extractStreetTokens(streetPart).map((t) => t.replace(/ё/g, 'е'));
     if (tokens.length > 0) {
+      const tokenMaps = [];
       for (const [k, houses] of db.entries()) {
         if (k.includes('|')) {
           if (!cityKey0 || !k.startsWith(`${cityKey0}|`)) continue;
@@ -228,11 +289,20 @@ export async function lookupLocalDb(rawAddress, mainCity) {
         const bareStreet = k.includes('|') ? k.split('|')[1] : k;
         const bareWords = bareStreet.split(/\s+/);
         if (tokens.every((t) => bareWords.some((w) => w === t))) {
-          const hit = findHouseInMap(houses, housePart);
-          if (hit) return hit;
-          if (!fallbackStreet) fallbackStreet = getStreetCenterFromMap(houses);
+          tokenMaps.push(houses);
         }
       }
+      for (const houses of tokenMaps) {
+        const hit = findHouseInMap(houses, housePart);
+        if (hit) return markLocalHit(hit);
+      }
+      if (housePart) {
+        for (const houses of tokenMaps) {
+          const near = findNearestHouseInMap(houses, housePart);
+          if (near) return near;
+        }
+      }
+      if (tokenMaps.length && !fallbackStreet) fallbackStreet = getStreetCenterFromMap(tokenMaps[0]);
     }
   }
 
@@ -508,6 +578,47 @@ async function fetchNominatim(query, cityCenter, streetTokens, cityToken = '', s
   return null;
 }
 
+// Пригороды и районы Перми: одноимённая улица в городе уводит точку с другого
+// берега Камы — для адресов с явным н.п. проверяем дистанцию
+const SUBURB_TOKENS = ['кондратово', 'фролы', 'левшино', 'закамск', 'гайва'];
+const SUBURB_RADIUS_KM = 3.5;
+
+function findSuburbToken(text) {
+  if (!text) return '';
+  const lower = text.toLowerCase().replace(/ё/g, 'е');
+  for (const t of SUBURB_TOKENS) {
+    const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[^а-яёa-z])${esc}([^а-яёa-z]|$)`, 'i');
+    if (re.test(lower)) return t;
+  }
+  return '';
+}
+
+async function getSuburbCenter(token) {
+  // 1) Офлайн: центроид домов из локальной базы (ключи «пригород|улица»)
+  try {
+    const db = await getLocalDb();
+    if (db) {
+      let sx = 0;
+      let sy = 0;
+      let n = 0;
+      for (const [k, houses] of db.entries()) {
+        if (!k.startsWith(`${token}|`)) continue;
+        for (const pt of Object.values(houses)) {
+          sx += pt[1];
+          sy += pt[0];
+          n++;
+        }
+      }
+      if (n > 0) return { lat: sy / n, lng: sx / n };
+    }
+  } catch {
+    // фолбэк ниже
+  }
+  // 2) Онлайн (с кэшем в CITY_CACHE_KEY): сёла вроде Лёвшино
+  return await getCityCenter(token);
+}
+
 export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }) {
   const cache = loadJson(CACHE_KEY);
   const manualCache = loadJson(MANUAL_CACHE_KEY);
@@ -526,10 +637,42 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
     }
     const cached = cache[stop.normAddress];
     if (cached && cached.lat != null && cached.lng != null) {
+      // v 1.51.95: приближённые записи (центр улицы / центр н.п. без точного
+      // дома) перепроверяем по локальной базе, чтобы новые дома и корпуса
+      // притягивались к ближайшему дому, а не брали устаревший центр улицы
+      if (cached.approx) {
+        try {
+          const rehit = await lookupLocalDb(stop.rawAddress, detectMainCity(stops));
+          if (rehit && rehit.lat != null && (rehit.lat !== cached.lat || rehit.lng !== cached.lng)) {
+            stop.lat = rehit.lat;
+            stop.lng = rehit.lng;
+            stop.geocodeStatus = rehit.isExact ? 'exact' : 'approx';
+            stop.approx = rehit.approx || null;
+            stop.approxHouse = rehit.approxHouse || null;
+            stop.geoSrc = rehit.geoFrom || 'local_db';
+            cache[stop.normAddress] = {
+              lat: rehit.lat,
+              lng: rehit.lng,
+              approx: !rehit.isExact,
+              approxType: rehit.approx || null,
+              approxHouse: rehit.approxHouse || null
+            };
+            saveJson(CACHE_KEY, cache);
+            if (onStopGeocoded) onStopGeocoded(stop);
+            continue;
+          }
+        } catch {
+          // не удалось перепроверить — кэш остаётся как есть
+        }
+      }
       stop.lat = cached.lat;
       stop.lng = cached.lng;
       stop.geocodeStatus = cached.approx ? 'approx' : 'cached';
       stop.geoSrc = 'cache';
+      if (cached.approxType) {
+        stop.approx = cached.approxType;
+        stop.approxHouse = cached.approxHouse || null;
+      }
       if (onStopGeocoded) onStopGeocoded(stop);
     } else {
       pending.push(stop);
@@ -623,12 +766,39 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
       await sleep(150);
     }
 
+    // 3. Защита от перескока в другой н.п.: онлайн-геокодер вернул приближение
+    // (центр улицы) дальше 3,5 км от указанного пригорода — отбрасываем и ставим
+    // центр его улицы из локальной базы или сам н.п. с предупреждением
+    if (coords && !coords.isExact && (coords.geoFrom === 'arcgis' || coords.geoFrom === 'nominatim')) {
+      const suburbToken = findSuburbToken(clean);
+      if (suburbToken) {
+        const suburbCenter = await getSuburbCenter(suburbToken);
+        if (suburbCenter && haversineKm(suburbCenter.lat, suburbCenter.lng, coords.lat, coords.lng) > SUBURB_RADIUS_KM) {
+          coords = localStreetFallback || {
+            lat: suburbCenter.lat,
+            lng: suburbCenter.lng,
+            isExact: false,
+            approx: 'settlement_center',
+            geoFrom: 'settlement_center'
+          };
+        }
+      }
+    }
+
     if (coords) {
       stop.lat = coords.lat;
       stop.lng = coords.lng;
       stop.geocodeStatus = coords.isExact ? 'exact' : 'approx';
+      stop.approx = coords.approx || null;
+      stop.approxHouse = coords.approxHouse || null;
       stop.geoSrc = coords.geoFrom || (usedLocalDirect || coords === localStreetFallback ? 'local_db' : 'unknown');
-      cache[stop.normAddress] = { lat: coords.lat, lng: coords.lng, approx: !coords.isExact };
+      cache[stop.normAddress] = {
+        lat: coords.lat,
+        lng: coords.lng,
+        approx: !coords.isExact,
+        approxType: coords.approx || null,
+        approxHouse: coords.approxHouse || null
+      };
       saveJson(CACHE_KEY, cache);
     } else {
       stop.geocodeStatus = 'failed';

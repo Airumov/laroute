@@ -285,6 +285,8 @@ let markersLayer = null;
 let routeLayer = null;
 let outlierLinesLayer = null;
 let pvzLayer = null; // справочный слой ПВЗ — отдельно от клиентских маркеров
+let routeCanvasRenderer = null; // v 1.51.91: аппаратный canvas-рендерер для линий маршрута
+let pvzMarkersById = new Map(); // v 1.51.91: инкрементальные маркеры ПВЗ
 let mapSearchMarker = null;
 
 function initMap() {
@@ -306,6 +308,11 @@ function initMap() {
   routeLayer = L.layerGroup().addTo(map);
   markersLayer = L.layerGroup().addTo(map);
   pvzLayer = L.layerGroup().addTo(map);
+  // v 1.51.91: аппаратный canvas-рендерер для линий маршрута и выбросов
+  routeCanvasRenderer = L.canvas({ padding: 0.5 });
+  // v 1.51.91: ПВЗ — перерисовка по видимой области при сдвиге/зуме карты
+  map.on('moveend', renderPvzLayer);
+  map.on('zoomend', renderPvzLayer);
 
   map.on('popupopen', () => {
     document.getElementById('viewMap')?.classList.add('has-open-popup');
@@ -377,12 +384,57 @@ function getOrderedWaypoints() {
   return pts;
 }
 
+// v 1.51.88: точечное обновление линии маршрута и метки кнопки без полного renderMap
+// v 1.51.91: прореживание геометрии OSRM для отрисовки — шаг >= minStepMeters,
+// первую и последнюю точку сохраняем всегда; дистанция distanceKm не меняется
+function thinOsrmCoords(coords, minStepMeters = 15) {
+  if (!Array.isArray(coords) || coords.length < 3) return coords;
+  const out = [coords[0]];
+  let last = coords[0];
+  const mPerDeg = 111320;
+  for (let i = 1; i < coords.length; i++) {
+    const p = coords[i];
+    const dx = (p[1] - last[1]) * mPerDeg * Math.cos((p[0] * Math.PI) / 180);
+    const dy = (p[0] - last[0]) * mPerDeg;
+    if (Math.hypot(dx, dy) >= minStepMeters) {
+      out.push(p);
+      last = p;
+    }
+  }
+  if (out[out.length - 1] !== coords[coords.length - 1]) out.push(coords[coords.length - 1]);
+  return out;
+}
+
+function updateRouteOverlayOnly() {
+  if (routeLayer) routeLayer.clearLayers();
+  if (state.showRouteLine) {
+    const wps = getOrderedWaypoints();
+    if (wps.length > 1) {
+      const osrmCoords = state.osrmRoute?.drawCoords || state.osrmRoute?.coords;
+      const polyCoords =
+        osrmCoords?.length > 1
+          ? osrmCoords
+          : wps.map((p) => [p.lat, p.lng]);
+      L.polyline(polyCoords, {
+        color: '#2563eb',
+        weight: 4,
+        opacity: 0.8,
+        dashArray: state.osrmRoute?.coords ? null : '6, 6',
+        renderer: routeCanvasRenderer,
+        smoothFactor: 2.0
+      }).addTo(routeLayer);
+    }
+  }
+  updateRouteButtonLabel();
+}
+
 async function updateRoadRoute() {
   const waypoints = getOrderedWaypoints();
   if (!state.showRouteLine || waypoints.length < 2) {
     state.osrmRoute = null;
     state.osrmLoading = false;
-    renderMap();
+    updateRouteOverlayOnly();
+    renderMileageCard();
     return;
   }
   state.osrmLoading = true;
@@ -390,9 +442,11 @@ async function updateRoadRoute() {
   const res = await fetchRoadRoute(waypoints);
   state.osrmLoading = false;
   state.osrmRoute = res;
+  // v 1.51.91: прореженная геометрия для отрисовки — один проход на ответ OSRM
+  if (res && Array.isArray(res.coords)) res.drawCoords = thinOsrmCoords(res.coords, 15);
   if (res && Number.isFinite(res.distanceKm)) mileagePlanOsrmUpdate(res.distanceKm);
-  renderMap();
-  renderAnalytics();
+  updateRouteOverlayOnly();
+  renderMileageCard();
 }
 
 function getLocalDayKey() {
@@ -424,7 +478,34 @@ function loadDailySession() {
   }
 }
 
+let dailySessionDirty = false;
+let dailySessionSaveTimer = null;
+let dailySessionPendingPrimary = false;
+// v 1.51.88: отложенная запись сессии — синхронный джанк сериализации убран из тапов
 function saveDailySession(forcePrimary = false) {
+  dailySessionDirty = true;
+  if (forcePrimary) dailySessionPendingPrimary = true;
+  if (dailySessionSaveTimer) return;
+  dailySessionSaveTimer = setTimeout(() => {
+    dailySessionSaveTimer = null;
+    if (!dailySessionDirty) return;
+    dailySessionDirty = false;
+    const fp = dailySessionPendingPrimary;
+    dailySessionPendingPrimary = false;
+    saveDailySessionNow(fp);
+  }, 350);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') return;
+  if (dailySessionSaveTimer) { clearTimeout(dailySessionSaveTimer); dailySessionSaveTimer = null; }
+  if (dailySessionDirty) {
+    dailySessionDirty = false;
+    const fp = dailySessionPendingPrimary;
+    dailySessionPendingPrimary = false;
+    saveDailySessionNow(fp);
+  }
+});
+function saveDailySessionNow(forcePrimary = false) {
   if (state.isDemoRoute || !state.orders.length) return;
   try {
     const dayKey = getLocalDayKey();
@@ -580,7 +661,9 @@ function toggleOrderDone(orderId) {
         ).then((res) => {
           if (res.accepted) {
             recalculateAnalysis();
-            renderAll();
+            renderStatsAndFilters();
+            renderAnalytics();
+            renderMileageCard();
           }
         });
       }
@@ -860,6 +943,7 @@ function recalculateAnalysis() {
     (legKm) => getLearnedSpeedKmh(legKm),
     state.cancelledOrders
   );
+  mileagePlanEnsure();
 }
 
 // Load route data (from PDF or Demo)
@@ -868,7 +952,7 @@ function showCenterLoader(title, subtitle, pct = 10) {
   els.routeLoadingOverlay.classList.remove('hidden');
   if (title) els.routeLoadingTitle.textContent = title;
   if (subtitle) els.routeLoadingSubtitle.textContent = subtitle;
-  els.routeLoadingBar.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+  els.routeLoadingBar.style.transform = 'scaleX(' + (Math.max(5, Math.min(100, pct)) / 100).toFixed(4) + ')';
 }
 
 function hideCenterLoader() {
@@ -966,6 +1050,14 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   }
   saveDoneOrders();
 
+  // v 1.51.88: сброс замороженного плана только при загрузке ДРУГОГО маршрутника
+  // (сигнатура или число заказов отличается) — при перезагрузке того же листа план сохраняется
+  const nextSig = data.meta ? getRouteProgressKey(data.meta) : null;
+  const prevPlan = mileagePlanLoad();
+  if (prevPlan && (!nextSig || prevPlan.sig !== nextSig ||
+      (prevPlan.ordersN != null && Array.isArray(data.orders) && data.orders.length && prevPlan.ordersN !== data.orders.length))) {
+    try { localStorage.removeItem(MILEAGE_PLAN_KEY); } catch (e) { /* ignore */ }
+  }
   state.osrmRoute = null;
   state.osrmLoading = false;
   state.pickingStopId = null;
@@ -1014,6 +1106,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   if (navWasStart) navPush('route:map');
   switchTab(state.activeTab);
   initMap();
+  resetMarkerCache();
   renderAll();
   fitMapToStops();
 
@@ -1034,7 +1127,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
         if (state.geocodeAbort !== abortCtrl) return;
         const pct = total > 0 ? Math.round((done / total) * 100) : 100;
         els.progressText.textContent = msg;
-        els.progressBar.style.width = `${pct}%`;
+        els.progressBar.style.transform = 'scaleX(' + (pct / 100).toFixed(4) + ')';
         showCenterLoader('Формируем маршрут...', msg, 20 + Math.round(pct * 0.65));
       },
       onStopGeocoded: () => {
@@ -1061,7 +1154,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
       updateRoadRoute();
     }
   }
-  saveDailySession(Boolean(restored));
+  saveDailySessionNow(Boolean(restored));
 }
 
 async function resumeDailyRoute() {
@@ -1257,13 +1350,20 @@ function renderStatsAndFilters() {
         <button id="btnRefreshEta" class="btn-refresh-eta" type="button" title="Пересчитать на текущее время">${ic('refresh')} Обновить</button>
       </div>
       <div class="traffic-track">
-        <div class="traffic-marker" style="left:${markerPct.toFixed(0)}%;"></div>
+        <div class="traffic-marker"></div>
       </div>
       ${ivForecastHtml ? `<div class="iv-forecast">${ivForecastHtml}</div>` : ''}
       <div class="traffic-bottom" style="flex-wrap:wrap;gap:4px 8px;">
         <span>${ic('flag')} Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
       </div>
     `;
+    // v 1.51.90: позиция маркера на GPU — translateX по ширине трека вместо left
+    const trafficTrack = els.trafficLightBar.querySelector('.traffic-track');
+    const trafficMarkerEl = els.trafficLightBar.querySelector('.traffic-marker');
+    if (trafficTrack && trafficMarkerEl) {
+      trafficMarkerEl.style.transform =
+        'translateX(' + (trafficTrack.offsetWidth * markerPct / 100).toFixed(1) + 'px) translateX(-50%)';
+    }
     const btnRefreshEta = document.getElementById('btnRefreshEta');
     if (btnRefreshEta) {
       btnRefreshEta.addEventListener('click', () => {
@@ -1380,10 +1480,23 @@ function updateRouteButtonLabel() {
   }
 }
 
+// ---------- v 1.51.89: инкрементальные маркеры карты ----------
+let markerByStopId = new Map();
+let markerByStopIdSig = new Map();
+let warehouseMarker = null;
+let warehouseSig = '';
+// Полная очистка кэша и слоя маркеров — только при загрузке нового маршрутника
+function resetMarkerCache() {
+  if (markersLayer) markersLayer.clearLayers();
+  markerByStopId.clear();
+  markerByStopIdSig.clear();
+  warehouseMarker = null;
+  warehouseSig = '';
+}
+
 function renderMap() {
   if (!map) return;
   const reopenStopId = state.openPopupStopId;
-  markersLayer.clearLayers();
   routeLayer.clearLayers();
   outlierLinesLayer.clearLayers();
   state.openPopupStopId = reopenStopId;
@@ -1400,48 +1513,74 @@ function renderMap() {
             [state.analysis.center.lat, state.analysis.center.lng],
             [stop.lat, stop.lng]
           ],
-          { color: '#dc2626', weight: 2, dashArray: '6, 6', opacity: 0.7 }
+          { color: '#dc2626', weight: 2, dashArray: '6, 6', opacity: 0.7, renderer: routeCanvasRenderer }
         ).addTo(outlierLinesLayer);
       }
     }
   }
 
-  // Draw warehouse marker
+  // Draw warehouse marker (v 1.51.89: инкрементально, без пересоздания на каждый рендер)
   if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
-    const whIcon = L.divIcon({
-      className: '',
-      html: `<div class="warehouse-pin" title="Склад старта">${ic('warehouse')}</div>`,
-      iconSize: [34, 34],
-      iconAnchor: [17, 17]
-    });
-    const whMarker = L.marker([state.warehouse.lat, state.warehouse.lng], { icon: whIcon, zIndexOffset: 1000 });
-    whMarker.bindPopup(
-      `<div class="popup-card"><div class="popup-address">${ic('warehouse')} Постоянный склад (старт)</div><div>${escapeHtml(
-        state.warehouse.address
-      )}</div></div>`
-    );
-    whMarker.addTo(markersLayer);
+    const whKey = state.warehouse.lat.toFixed(6) + '|' + state.warehouse.lng.toFixed(6) + '|' + (state.warehouse.address || '');
+    if (warehouseMarker && warehouseSig === whKey) {
+      if (!markersLayer.hasLayer(warehouseMarker)) warehouseMarker.addTo(markersLayer);
+    } else {
+      if (warehouseMarker) markersLayer.removeLayer(warehouseMarker);
+      const whIcon = L.divIcon({
+        className: '',
+        html: `<div class="warehouse-pin" title="Склад старта">${ic('warehouse')}</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
+      });
+      warehouseMarker = L.marker([state.warehouse.lat, state.warehouse.lng], { icon: whIcon, zIndexOffset: 1000 });
+      warehouseMarker.bindPopup(
+        `<div class="popup-card"><div class="popup-address">${ic('warehouse')} Постоянный склад (старт)</div><div>${escapeHtml(
+          state.warehouse.address
+        )}</div></div>`
+      );
+      warehouseMarker.addTo(markersLayer);
+      warehouseSig = whKey;
+    }
+  } else if (warehouseMarker) {
+    markersLayer.removeLayer(warehouseMarker);
+    warehouseMarker = null;
+    warehouseSig = '';
   }
 
   // Draw recommended route polyline (OSRM road geometry or straight fallback)
   if (state.showRouteLine) {
     const waypoints = getOrderedWaypoints();
     if (waypoints.length > 1) {
+      const osrmCoords = state.osrmRoute?.drawCoords || state.osrmRoute?.coords;
       const polyCoords =
-        state.osrmRoute?.coords?.length > 1
-          ? state.osrmRoute.coords
+        osrmCoords?.length > 1
+          ? osrmCoords
           : waypoints.map((p) => [p.lat, p.lng]);
 
       L.polyline(polyCoords, {
         color: '#2563eb',
         weight: 4,
         opacity: 0.8,
-        dashArray: state.osrmRoute?.coords ? null : '6, 6'
+        dashArray: state.osrmRoute?.coords ? null : '6, 6',
+        renderer: routeCanvasRenderer,
+        smoothFactor: 2.0
       }).addTo(routeLayer);
     }
 
   }
   updateRouteButtonLabel();
+
+  // v 1.51.89: удаляем маркеры, которых больше нет в текущем фильтре
+  if (markerByStopId.size) {
+    const aliveIds = new Set(withCoords.map((s) => s.id));
+    for (const [mid, m] of markerByStopId) {
+      if (!aliveIds.has(mid)) {
+        markersLayer.removeLayer(m);
+        markerByStopId.delete(mid);
+        markerByStopIdSig.delete(mid);
+      }
+    }
+  }
 
   // Draw markers (with slight radial offset if multiple stops share exact same coordinates,
   // and always keep undelivered markers above delivered ones)
@@ -1486,15 +1625,34 @@ function renderMap() {
       const isMultiOrder = stop.orders.length >= 2;
       const baseSize = isMultiOrder ? 32 : state.showRouteLine ? 28 : 22;
       const size = isShortWindow ? baseSize + 5 : baseSize;
+      const isReschedule = !!(stop.hasReschedulePhone && state.workMode === 'planning');
+      const isMagnetic = !!(state.magneticTarget && state.magneticTarget.id === stop.id);
+
+      // v 1.51.89: сигнатура визуального состояния — если не изменилась, маркер не трогаем
+      const iconSig = [
+        plotLat.toFixed(6), plotLng.toFixed(6), String(size), color,
+        isShortWindow ? '1' : '0', isMultiOrder ? '1' : '0', stop.isOutlier ? '1' : '0',
+        isReschedule ? '1' : '0', isMagnetic ? '1' : '0', done ? '1' : '0', cancelled ? '1' : '0',
+        String(label)
+      ].join('|');
+
+      // Earlier-ending (and shorter) undelivered intervals always render above later ones
+      const zOffset = closed ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
+
+      const existingMarker = markerByStopId.get(stop.id);
+      if (existingMarker && markerByStopIdSig.get(stop.id) === iconSig) {
+        existingMarker.setZIndexOffset(zOffset);
+        return;
+      }
 
       const icon = L.divIcon({
         className: '',
         html: `<div class="custom-pin ${isShortWindow ? 'is-short-window' : ''} ${
           isMultiOrder ? 'is-multi-order' : ''
         } ${stop.isOutlier ? 'is-outlier' : ''} ${
-          stop.hasReschedulePhone && state.workMode === 'planning' ? 'is-reschedule' : ''
+          isReschedule ? 'is-reschedule' : ''
         } ${
-          state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
+          isMagnetic ? 'is-magnetic' : ''
         } ${
           done ? 'is-done' : ''
         } ${cancelled ? 'is-cancelled' : ''}" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
@@ -1502,8 +1660,16 @@ function renderMap() {
         iconAnchor: [size / 2, size / 2]
       });
 
-      // Earlier-ending (and shorter) undelivered intervals always render above later ones
-      const zOffset = closed ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
+      if (existingMarker) {
+        // v 1.51.89: обновляем существующий маркер без пересоздания слушателей и попапа
+        const cur = existingMarker.getLatLng();
+        if (cur.lat !== plotLat || cur.lng !== plotLng) existingMarker.setLatLng([plotLat, plotLng]);
+        existingMarker.setIcon(icon);
+        existingMarker.setZIndexOffset(zOffset);
+        markerByStopIdSig.set(stop.id, iconSig);
+        if (reopenStopId && stop.id === reopenStopId) markerToReopen = existingMarker;
+        return;
+      }
 
       const marker = L.marker([plotLat, plotLng], {
         icon,
@@ -1524,6 +1690,8 @@ function renderMap() {
         }
       });
       marker.addTo(markersLayer);
+      markerByStopId.set(stop.id, marker);
+      markerByStopIdSig.set(stop.id, iconSig);
 
       if (reopenStopId && stop.id === reopenStopId) {
         markerToReopen = marker;
@@ -1651,16 +1819,25 @@ function checkSwapRisk(stop, order) {
 }
 
 // Лучший риск по точке: high приоритетнее warn
+// v 1.51.89: кэш результата по сигнатуре точки (адрес + контакты заказов + флаг детектора),
+// чтобы не гонять регулярки по базе подмен при каждом рендере карточки/попапа
+const swapRiskCache = new Map();
 function bestSwapRisk(stop) {
   if (!state || !state.swapDetector || !stop) return null;
+  const sigParts = [state.swapDetector ? '1' : '0', stop.rawAddress || ''];
+  for (const o of stop.orders || []) sigParts.push(o.comment || '', o.client || '');
+  const sig = sigParts.join('\u0001');
+  const cached = swapRiskCache.get(stop.id);
+  if (cached && cached.sig === sig) return cached.value;
   let best = null;
   for (const o of stop.orders || []) {
     const r = checkSwapRisk(stop, o);
     if (r) {
-      if (r.level === 'high') return r;
+      if (r.level === 'high') { best = r; break; }
       if (!best) best = r;
     }
   }
+  swapRiskCache.set(stop.id, { sig, value: best });
   return best;
 }
 
@@ -1724,7 +1901,13 @@ function buildPopupElement(stop) {
     );
   }
   if (stop.geocodeStatus === 'approx') {
-    badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+    if (stop.approx === 'nearest_house') {
+      badges.push(`<span class="badge badge-warning">~ Ближайший дом (№${escapeHtml(stop.approxHouse || '')})</span>`);
+    } else if (stop.approx === 'settlement_center') {
+      badges.push(`<span class="badge badge-warning">~ Центр н.п.</span>`);
+    } else {
+      badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+    }
   }
 
   const ordersHtml = stop.orders
@@ -2017,8 +2200,14 @@ function renderList() {
           `<span class="badge badge-warning">🔥 ${escapeHtml(stop.priorityReasons.join(' · '))}</span>`
         );
       }
-      if (stop.geocodeStatus === 'approx') {
-        badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+  if (stop.geocodeStatus === 'approx') {
+        if (stop.approx === 'nearest_house') {
+          badges.push(`<span class="badge badge-warning">~ Ближайший дом (№${escapeHtml(stop.approxHouse || '')})</span>`);
+        } else if (stop.approx === 'settlement_center') {
+          badges.push(`<span class="badge badge-warning">~ Центр н.п.</span>`);
+        } else {
+          badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+        }
       }
       if (stop.geocodeStatus === 'failed') {
         badges.push(`<span class="badge badge-danger">${ic('question')} Адрес не найден на карте</span>`);
@@ -2490,7 +2679,7 @@ function renderAnalyticsInner() {
           if (state.geocodeAbort !== abortCtrl) return;
           const pct = total > 0 ? Math.round((done / total) * 100) : 100;
           els.progressText.textContent = msg;
-          els.progressBar.style.width = `${pct}%`;
+          els.progressBar.style.transform = 'scaleX(' + (pct / 100).toFixed(4) + ')';
         },
         onStopGeocoded: () => {
           if (state.geocodeAbort !== abortCtrl) return;
@@ -3074,7 +3263,7 @@ els.pdfInput.addEventListener('change', async (e) => {
   try {
     els.progressBanner.classList.remove('hidden');
     els.progressText.textContent = `Чтение PDF: ${file.name}...`;
-    els.progressBar.style.width = '15%';
+    els.progressBar.style.transform = 'scaleX(0.15)';
     showCenterLoader('Загружаем маршрутный лист...', `Чтение PDF: ${file.name}`, 12);
     const data = await parseRoutePdf(file);
     if (!data.orders.length) {
@@ -3166,14 +3355,18 @@ document.addEventListener('click', (e) => {
 // ---------- v1.050: скрытая выгрузка среза для анализа (5 тапов или удержание версии) ----------
 const DONE_AT_KEY = 'laroute_done_at_v1';
 
+let doneAtCache = null;
 function loadDoneAtMap() {
+  if (doneAtCache) return doneAtCache;
   try {
     const m = JSON.parse(localStorage.getItem(DONE_AT_KEY) || '{}');
-    return m && typeof m === 'object' ? m : {};
+    doneAtCache = m && typeof m === 'object' ? m : {};
+    return doneAtCache;
   } catch (e) { return {}; }
 }
 
 function saveDoneAtMap(map) {
+  doneAtCache = map;
   try { localStorage.setItem(DONE_AT_KEY, JSON.stringify(map)); } catch (e) { /* ignore */ }
 }
 
@@ -3226,10 +3419,23 @@ function buildDumpSlice() {
   const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
   const doneStopsCount = state.stops.filter((s) => isStopDone(s) && !isStopCancelled(s)).length;
   const totalStopsCount = state.stops.filter((s) => !isStopCancelled(s)).length;
-  lines.push('=== 1. Пробег и топливо (план и факт) ===');
+  const fore = mileageForecastKm();
+  const foreKm = fore ? fore.totalKm : 0;
+  const foreRub = Math.round((foreKm / 100) * cfg.consumption * cfg.price);
+  const dKm = foreKm - planKm;
+  const dRub = foreRub - Math.round(planRub);
+  const deltaLabel = dKm <= -0.2 ? 'экономия' : dKm >= 0.2 ? 'перепробег' : 'по плану';
+  const signKm = (dKm > 0 ? '+' : dKm < 0 ? '−' : '') + Math.abs(dKm).toFixed(1).replace('.', ',');
+  const signRub = (dRub > 0 ? '+' : dRub < 0 ? '−' : '') + Math.abs(dRub).toLocaleString('ru-RU');
+  lines.push('=== 1. Пробег и топливо (план / пройдено / итог дня) ===');
   lines.push('Параметры авто: расход ' + cfg.consumption + ' л/100 км, цена ' + cfg.price + ' ₽/л');
   lines.push('План: ' + planKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(planRub).toLocaleString('ru-RU') + ' ₽');
-  lines.push('Факт: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(factRub).toLocaleString('ru-RU') + ' ₽');
+  const factDoneMap = loadDoneAtMap();
+  const factClosedStops = state.stops.filter((s) => !isStopCancelled(s) && isStopDone(s) && s.lat != null);
+  const factWithTs = factClosedStops.filter((s) => (s.orders || []).some((o) => Number.isFinite(factDoneMap[o.orderId]))).length;
+  lines.push('Пройдено: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(factRub).toLocaleString('ru-RU') + ' ₽ · с меткой времени: ' + factWithTs + ' из ' + factClosedStops.length);
+  lines.push('Итог дня: ' + foreKm.toFixed(1).replace('.', ',') + ' км · ' + foreRub.toLocaleString('ru-RU') + ' ₽');
+  lines.push('Разница: ' + signKm + ' км · ' + signRub + ' ₽ (' + deltaLabel + ')');
   lines.push('Заказы: выполнено ' + doneCount + ' из ' + state.orders.length);
   lines.push('Точки: закрыто ' + doneStopsCount + ' из ' + totalStopsCount);
   lines.push('');
@@ -3383,7 +3589,7 @@ function buildDumpSlice() {
     const idx = s.recommendedIndex != null ? s.recommendedIndex : '—';
     const addr = String(s.normAddress || '').slice(0, 70);
     if (!looksParsed) ivBad.push('  [' + idx + '] "' + raw + '" → применён дефолт 09:00–21:00 · ' + addr);
-    if (parsed.duration > 120) ivLong.push('  [' + idx + '] "' + raw + '" — длительность ' + parsed.duration + ' мин (больше HOUR_WINDOW_MAX 120) · ' + addr);
+    if (parsed.duration > 480) ivLong.push('  [' + idx + '] "' + raw + '" — длительность ' + parsed.duration + ' мин (больше 480 мин) · ' + addr);
   }
   lines.push('Интервалы (точек в каждом): ' + (Object.keys(ivCount).length ? Object.keys(ivCount).sort().map((k) => '"' + k + '": ' + ivCount[k]).join(', ') : '—'));
   for (const l of ivBad) lines.push(l);
@@ -3409,10 +3615,12 @@ function buildDumpSlice() {
   let tz = '—';
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '—'; } catch (e) { /* ignore */ }
   lines.push('Язык: ' + (navigator.language || '—') + ' · пояс: ' + tz + ' · online: ' + (navigator.onLine ? 'да' : 'нет') + ' · вьюпорт: ' + window.innerWidth + '×' + window.innerHeight);
-  lines.push('Ключи localStorage (имя · размер):');
-  const geoKeyNames = { routemap_geo_cache_v16: true, routemap_manual_geo_v1: true, routemap_city_bounds_v3: true };
+  lines.push('Ключи localStorage laRoute (имя · размер):');
+  const geoKeyNames = { routemap_geo_cache_v17: true, routemap_manual_geo_v1: true, routemap_city_bounds_v3: true };
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
+    // v 1.51.89: только ключи проекта — посторонние (аналитика и другие приложения) не выводим
+    if (!/^(laroute_|routemap_)/.test(k)) continue;
     const v = String(localStorage.getItem(k) || '');
     if (geoKeyNames[k]) {
       let cnt = '—';
@@ -3516,6 +3724,11 @@ function mileageHaversineKm(a, b) {
 // ---------- v 1.050.87: фиксация Плана на смену (laroute_mileage_plan_v1) ----------
 const MILEAGE_PLAN_KEY = 'laroute_mileage_plan_v1';
 
+// v 1.51.88: одноразовая очистка легаси-ключа геокодера (v14)
+try { localStorage.removeItem('routemap_geo_cache_v14'); } catch (e) { /* ignore */ }
+// v 1.51.95: очистка ключа геокодера v16 (устаревшие приближения «центр улицы»)
+try { localStorage.removeItem('routemap_geo_cache_v16'); } catch (e) { /* ignore */ }
+
 function mileagePlanLoad() {
   try {
     const p = JSON.parse(localStorage.getItem(MILEAGE_PLAN_KEY) || 'null');
@@ -3528,26 +3741,36 @@ function mileagePlanSave(plan) {
 }
 
 // Фиксация плана один раз на сигнатуру маршрута (дата + смена/маршрут из шапки PDF).
-// До первого успешного OSRM хранится фолбэк state.analysis.totalRouteKm;
-// после первого OSRM запись помечается osrmDone и больше не меняется до нового PDF.
+// v 1.51.97: до первого OSRM сразу пишется первичный план (прямые перегоны x 1.35,
+// osrmLocked: false). Нулевой план не пишется вовсе — раньше он замораживался на всю
+// смену (ensure и OsrmUpdate замыкались на p.sig === sig). Первый полный OSRM
+// уточняет план (osrmLocked: true), дальше он не меняется до загрузки нового PDF.
 function mileagePlanEnsure() {
   const sig = state.meta ? getRouteProgressKey(state.meta) : null;
   if (!sig) return;
   const p = mileagePlanLoad();
-  if (p && p.sig === sig) return;
-  const osrmKm = state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm) ? state.osrmRoute.distanceKm : null;
-  const km = osrmKm != null ? osrmKm
-    : ((state.analysis && Number.isFinite(state.analysis.totalRouteKm)) ? state.analysis.totalRouteKm : 0);
-  mileagePlanSave({ sig, planKm: km, osrmDone: osrmKm != null });
+  if (p && p.sig === sig && p.planKm > 0) return;
+  const km = (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) ? state.analysis.totalRouteKm : 0;
+  if (!(km > 0)) return;
+  mileagePlanSave({ sig, planKm: +(km * 1.35).toFixed(1), roadFactor: 1.35, osrmLocked: false, lockedAt: Date.now(), ordersN: state.orders.length || null });
 }
 
-// Одноразовое уточнение плана дорожным пробегом OSRM (osrmDone: false -> true).
+// v 1.51.97: одноразовая фиксация плана дорожным пробегом OSRM — при первом полном
+// OSRM (закрытых точек ещё 0) и незафиксированном плане (osrmLocked: false, нулевом
+// или легаси-плане без флага). После osrmLocked: true план не меняется ни при закрытии
+// точек, ни при перезагрузке страницы — до загрузки другого маршрутника.
 function mileagePlanOsrmUpdate(distanceKm) {
   const sig = state.meta ? getRouteProgressKey(state.meta) : null;
-  if (!sig || !Number.isFinite(distanceKm)) return;
+  if (!sig || !Number.isFinite(distanceKm) || !(distanceKm > 0)) return;
+  const closedNow = state.stops.filter((s) => !isStopCancelled(s) && isStopDone(s)).length;
+  if (closedNow > 0) return;
   const p = mileagePlanLoad();
-  if (p && p.sig === sig && p.osrmDone) return;
-  mileagePlanSave({ sig, planKm: distanceKm, osrmDone: true });
+  if (p && p.sig === sig && p.osrmLocked === true && Number.isFinite(p.planKm) && p.planKm > 0) return;
+  const straight = (state.analysis && Number.isFinite(state.analysis.totalRouteKm) && state.analysis.totalRouteKm > 0)
+    ? state.analysis.totalRouteKm : null;
+  const factor = straight ? Math.min(2.2, Math.max(1.0, distanceKm / straight)) : null;
+  mileagePlanSave({ sig, planKm: +distanceKm.toFixed(1), roadFactor: factor, osrmLocked: true, lockedAt: Date.now(), ordersN: state.orders.length || null });
+  renderMileageCard();
 }
 
 function mileagePlanLocked() {
@@ -3565,8 +3788,11 @@ function mileagePlanKm() {
   return 0;
 }
 
-// Дорожный коэффициент OSRM: отношение дорожного пробега к сумме прямых перегонов.
+// Дорожный коэффициент OSRM: замороженный из плана, иначе отношение дорожного
+// пробега к сумме прямых перегонов (фолбэк 1.35).
 function mileageRoadFactor() {
+  const lockedPlan = mileagePlanLocked();
+  if (lockedPlan && Number.isFinite(lockedPlan.roadFactor)) return lockedPlan.roadFactor;
   const osrm = state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm) ? state.osrmRoute.distanceKm : null;
   const straight = (state.analysis && Number.isFinite(state.analysis.totalRouteKm) && state.analysis.totalRouteKm > 0)
     ? state.analysis.totalRouteKm : null;
@@ -3616,16 +3842,73 @@ function mileageFactKm() {
   return total * mileageRoadFactor();
 }
 
+// Сквозной прогноз дня (v 1.51.94): уже пройденная цепочка закрытых точек плюс
+// оставшиеся перегоны от последней закрытой точки (или склада) через все активные
+// точки в рекомендованном порядке, плюс возврат на склад, когда он включён.
+// Полностью закрытый день учитывает дорогу обратно так же, как утренний План.
+// Итог умножается на дорожный коэффициент плана — сравнение в одних единицах.
+function mileageForecastKm() {
+  if (!state.stops.length) return null;
+  const wh = state.warehouse && state.warehouse.lat != null && state.warehouse.lng != null
+    ? { lat: state.warehouse.lat, lng: state.warehouse.lng }
+    : null;
+  const doneMap = loadDoneAtMap();
+  const closed = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s) && isStopDone(s))
+    .map((s) => {
+      const ts = (s.orders || []).map((o) => doneMap[o.orderId]).filter((t) => Number.isFinite(t));
+      return { stop: s, at: ts.length ? Math.min(...ts) : null };
+    });
+  closed.sort((a, b) => {
+    if (a.at != null && b.at != null) return a.at - b.at;
+    if (a.at != null) return -1;
+    if (b.at != null) return 1;
+    const ra = a.stop.recommendedIndex != null ? a.stop.recommendedIndex : Infinity;
+    const rb = b.stop.recommendedIndex != null ? b.stop.recommendedIndex : Infinity;
+    return ra - rb;
+  });
+  let doneLeg = 0;
+  let prev = wh;
+  for (const c of closed) {
+    const p = { lat: c.stop.lat, lng: c.stop.lng };
+    if (prev) doneLeg += mileageHaversineKm(prev, p);
+    prev = p;
+  }
+  const active = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s) && !isStopDone(s))
+    .sort((x, y) => {
+      const rx = x.recommendedIndex != null ? x.recommendedIndex : Infinity;
+      const ry = y.recommendedIndex != null ? y.recommendedIndex : Infinity;
+      return rx - ry;
+    });
+  let remainLeg = 0;
+  if (active.length) {
+    let cur = prev || wh;
+    for (const s of active) {
+      const p = { lat: s.lat, lng: s.lng };
+      if (cur) remainLeg += mileageHaversineKm(cur, p);
+      cur = p;
+    }
+    if (state.returnToWarehouse && cur && wh) remainLeg += mileageHaversineKm(cur, wh);
+  } else if (prev && wh && state.returnToWarehouse) {
+    remainLeg += mileageHaversineKm(prev, wh);
+  }
+  return { doneLegKm: doneLeg, remainLegKm: remainLeg, totalKm: (doneLeg + remainLeg) * mileageRoadFactor() };
+}
+
 function renderMileageCard() {
   const card = document.getElementById('mileageCard');
   if (!card) return;
   const cfg = mileageLoadCfg();
   mileagePlanEnsure();
   const noRoute = !state.meta;
-  const planKm = noRoute ? 0 : mileagePlanKm();
-  const factKm = noRoute ? 0 : mileageFactKm();
+  const planKmRaw = noRoute ? 0 : mileagePlanKm();
+  const fore = noRoute ? null : mileageForecastKm();
+  const foreTotalKm = fore ? fore.totalKm : 0;
+  // v 1.51.97: страховка — «План: 0,0 км» при живом маршруте не отображается никогда
+  const planKm = (planKmRaw <= 0 && foreTotalKm > 0) ? foreTotalKm : planKmRaw;
   const planRub = Math.round((planKm / 100) * cfg.consumption * cfg.price);
-  const factRub = Math.round((factKm / 100) * cfg.consumption * cfg.price);
+  const foreTotalRub = Math.round((foreTotalKm / 100) * cfg.consumption * cfg.price);
   const fmtKm = (v, unknown) => unknown ? '—' : `${v.toFixed(1).replace('.', ',')} км`;
   const fmtRub = (v) => `${v.toLocaleString('ru-RU')} ₽`;
   const elPlanKm = document.getElementById('mileagePlanKm');
@@ -3634,8 +3917,28 @@ function renderMileageCard() {
   const elFactRub = document.getElementById('mileageFactRub');
   if (elPlanKm) elPlanKm.textContent = fmtKm(planKm, noRoute);
   if (elPlanRub) elPlanRub.textContent = fmtRub(planRub);
-  if (elFactKm) elFactKm.textContent = fmtKm(factKm, noRoute);
-  if (elFactRub) elFactRub.textContent = fmtRub(factRub);
+  if (elFactKm) elFactKm.textContent = fmtKm(foreTotalKm, noRoute);
+  if (elFactRub) elFactRub.textContent = fmtRub(foreTotalRub);
+  const elDelta = document.getElementById('mileageDelta');
+  if (elDelta) {
+    if (noRoute || !fore) {
+      elDelta.textContent = '—';
+      elDelta.className = 'mileage-delta is-flat';
+    } else {
+      const deltaKm = foreTotalKm - planKm;
+      const deltaRub = foreTotalRub - planRub;
+      if (deltaKm <= -0.2) {
+        elDelta.textContent = '▼ −' + Math.abs(deltaKm).toFixed(1).replace('.', ',') + ' км · −' + Math.abs(deltaRub).toLocaleString('ru-RU') + ' ₽';
+        elDelta.className = 'mileage-delta is-save';
+      } else if (deltaKm >= 0.2) {
+        elDelta.textContent = '▲ +' + deltaKm.toFixed(1).replace('.', ',') + ' км · +' + deltaRub.toLocaleString('ru-RU') + ' ₽';
+        elDelta.className = 'mileage-delta is-over';
+      } else {
+        elDelta.textContent = '= по плану';
+        elDelta.className = 'mileage-delta is-flat';
+      }
+    }
+  }
   const cIn = document.getElementById('mileageConsumption');
   const pIn = document.getElementById('mileagePrice');
   if (cIn && document.activeElement !== cIn) cIn.value = cfg.consumption;
@@ -3690,7 +3993,7 @@ function renderLearnerModal() {
         <span>Собрано замеров: <b>${lr.samples}</b> из <b>${lr.minSamples}</b></span>
         <span class="learner-progress-pct">${pct}%</span>
       </div>
-      <div class="learner-progress-track"><div class="learner-progress-fill" style="width: ${pct}%"></div></div>
+      <div class="learner-progress-track"><div class="learner-progress-fill" style="transform: scaleX(${(pct / 100).toFixed(4)})"></div></div>
       <p class="learner-progress-note">Ассистент собирает замеры скорости на реальных переходах и уточняет время прибытия (ETA) под ваш темп: обеды и пробки отсеиваются и не портят расчёт.</p>
     </div>
     <div class="learner-kpis">
@@ -3817,10 +4120,21 @@ els.btnToggleRoute.addEventListener('click', () => {
 
 els.btnCancelPick.addEventListener('click', cancelPickOnMap);
 
+// v 1.51.88: дебаунс поиска — рендер не чаще раза в 180 мс; очистка крестиком мгновенно
+let searchRenderTimer = null;
 els.searchInput.addEventListener('input', (e) => {
   state.searchQuery = e.target.value;
-  renderList();
-  renderMap();
+  if (searchRenderTimer) { clearTimeout(searchRenderTimer); searchRenderTimer = null; }
+  if (!state.searchQuery) {
+    renderList();
+    renderMap();
+    return;
+  }
+  searchRenderTimer = setTimeout(() => {
+    searchRenderTimer = null;
+    renderList();
+    renderMap();
+  }, 180);
 });
 
 els.sortSelect.addEventListener('change', (e) => {
@@ -3851,8 +4165,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.50.87',
+  version: 'v 1.51.97',
   changes: [
+    { v: 'v 1.051', icon: '🚀', title: 'Батл с алгоритмом и плавная карта', text: 'Сквозной прогноз пробега и топлива на день с индикатором экономии/перепробега против плана, ускоренная карта без лагов (Canvas-маршрут и оптимизация FPS) и точный поиск ближайшего дома для новых корпусов и пригородов.' },
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
     { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
@@ -3862,7 +4177,6 @@ const APP_RELEASE = {
     { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
     { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
     { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
-    { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' }
   ]
 };
 
@@ -4164,11 +4478,25 @@ if (els.mapSearchInput) {
 
 function renderPvzLayer() {
   if (!pvzLayer) return;
-  pvzLayer.clearLayers();
-  if (!state.showPvz || !state.pvzPoints.length) return;
-  // ПВЗ пока заведены только для Перми — не рисуем поверх карт других городов
-  if (state.stops.length > 0 && detectMainCity(state.stops).toLowerCase() !== 'пермь') return;
-  for (const p of state.pvzPoints) {
+  // v 1.51.91: инкрементальные маркеры ПВЗ — диф по видимой области и зуму,
+  // без clearLayers: попап открытого ПВЗ не гаснет, пока маркер в кадре
+  let desired = [];
+  if (state.showPvz && state.pvzPoints.length && map) {
+    const notPerm = state.stops.length > 0 && detectMainCity(state.stops).toLowerCase() !== 'пермь';
+    if (!notPerm && map.getZoom() >= 12) {
+      const bounds = map.getBounds().pad(0.25);
+      desired = state.pvzPoints.filter((p) => bounds.contains([p.lat, p.lon]));
+    }
+  }
+  const desiredIds = new Set(desired.map((p) => p.id));
+  for (const [pid, m] of pvzMarkersById) {
+    if (!desiredIds.has(pid)) {
+      pvzLayer.removeLayer(m);
+      pvzMarkersById.delete(pid);
+    }
+  }
+  for (const p of desired) {
+    if (pvzMarkersById.has(p.id)) continue;
     const icon = L.divIcon({
       className: '',
       html: `<div class="pvz-pin" title="ПВЗ">${ic('box')}</div>`,
@@ -4186,6 +4514,7 @@ function renderPvzLayer() {
       </div>`
     );
     marker.addTo(pvzLayer);
+    pvzMarkersById.set(p.id, marker);
   }
 }
 
@@ -4605,11 +4934,12 @@ if ('serviceWorker' in navigator) {
     tip.style.right = Math.max(12, window.innerWidth - rect.right) + 'px';
     document.body.appendChild(tip);
     summaryHintActive = true;
+    disconnectHintObserver();
     requestAnimationFrame(() => requestAnimationFrame(() => { if (tip) { tip.classList.add('summary-tip-visible'); markSeen(); } }));
   }
   function maybeShowSummaryHint(immediate) {
     if (summaryHintActive) return;
-    if (seen()) { return; }
+    if (seen()) { disconnectHintObserver(); return; }
     if (progressModalOpen()) { clearTimers(); return; }
     if (state && state.isRouteLoading) { clearTimers(); return; }
     const strip = document.querySelector('.summary-strip');
@@ -4646,12 +4976,17 @@ if ('serviceWorker' in navigator) {
     }
   }, true);
   let moTimer = null;
+  let hintObserver = null;
+  function disconnectHintObserver() {
+    if (hintObserver) { hintObserver.disconnect(); hintObserver = null; }
+  }
   if (window.MutationObserver) {
     const mo = new MutationObserver(() => {
       if (moTimer) return;
       moTimer = setTimeout(() => { moTimer = null; maybeShowSummaryHint(); }, 80);
     });
     mo.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['class', 'style', 'hidden'] });
+    hintObserver = mo;
   }
   window.maybeShowSummaryHint = maybeShowSummaryHint;
   window.hideSummaryHint = teardown;
