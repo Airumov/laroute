@@ -1127,6 +1127,7 @@ function renderAll() {
   renderMap();
   renderList();
   maybeMagneticAutoScroll();
+  renderMileageCard();
   renderAnalytics();
   renderSettings();
 }
@@ -3132,6 +3133,120 @@ if (els.btnLearnerStatus) {
   els.btnLearnerStatus.addEventListener('click', openLearnerModal);
 }
 
+// «Пробег и топливо»: настройки и сохранение (делегирование — не привязываемся к моменту создания)
+document.addEventListener('click', (e) => {
+  const t = e.target && e.target.closest ? e.target.closest('#btnMileageSettings, #btnMileageSave') : null;
+  if (!t) return;
+  if (t.id === 'btnMileageSettings') {
+    const panel = document.getElementById('mileageSettings');
+    if (panel) {
+      panel.classList.toggle('hidden');
+      t.setAttribute('aria-expanded', panel.classList.contains('hidden') ? 'false' : 'true');
+    }
+    return;
+  }
+  if (t.id === 'btnMileageSave') {
+    const cIn = document.getElementById('mileageConsumption');
+    const pIn = document.getElementById('mileagePrice');
+    const c = parseFloat(String((cIn && cIn.value) || '').replace(',', '.'));
+    const p = parseFloat(String((pIn && pIn.value) || '').replace(',', '.'));
+    mileageSaveCfg({
+      consumption: Number.isFinite(c) && c >= 1 && c <= 40 ? c : 10,
+      price: Number.isFinite(p) && p >= 1 && p <= 500 ? p : 70
+    });
+    renderMileageCard();
+  }
+});
+
+// ---------- v 1.050: карточка «Пробег и топливо» (вкладка «Районы») ----------
+const MILEAGE_CFG_KEY = 'laroute_mileage_cfg_v1';
+
+function mileageLoadCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(MILEAGE_CFG_KEY) || '{}');
+    return {
+      consumption: Number.isFinite(c.consumption) && c.consumption > 0 ? c.consumption : 10,
+      price: Number.isFinite(c.price) && c.price > 0 ? c.price : 70
+    };
+  } catch (e) { return { consumption: 10, price: 70 }; }
+}
+
+function mileageSaveCfg(cfg) {
+  try { localStorage.setItem(MILEAGE_CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* ignore */ }
+}
+
+function mileageHaversineKm(a, b) {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const la1 = (a.lat * Math.PI) / 180;
+  const la2 = (b.lat * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function mileagePlanKm() {
+  if (state.osrmRoute && Number.isFinite(state.osrmRoute.distanceKm)) return state.osrmRoute.distanceKm;
+  if (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) return state.analysis.totalRouteKm;
+  return 0;
+}
+
+// Факт: сумма пройденных сегментов от склада до последней выполненной точки
+// в рекомендованном порядке маршрута. Считается функционально по текущему
+// состоянию, поэтому откат статуса заказа пересчитывает пробег корректно,
+// а загрузка нового маршрута или его очистка обнуляют факт без отдельного сброса.
+function mileageFactKm() {
+  if (!state.stops.length) return 0;
+  const ordered = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s))
+    .slice()
+    .sort((a, b) => {
+      const ra = a.recommendedIndex != null ? a.recommendedIndex : Infinity;
+      const rb = b.recommendedIndex != null ? b.recommendedIndex : Infinity;
+      return ra - rb;
+    });
+  let lastDoneIdx = -1;
+  for (let i = 0; i < ordered.length; i++) {
+    if (isStopDone(ordered[i])) lastDoneIdx = i;
+  }
+  if (lastDoneIdx < 0) return 0;
+  let prev = (state.warehouse && state.warehouse.lat != null && state.warehouse.lng != null)
+    ? { lat: state.warehouse.lat, lng: state.warehouse.lng }
+    : null;
+  let total = 0;
+  for (let i = 0; i <= lastDoneIdx; i++) {
+    const p = { lat: ordered[i].lat, lng: ordered[i].lng };
+    if (prev) total += mileageHaversineKm(prev, p);
+    prev = p;
+  }
+  return total;
+}
+
+function renderMileageCard() {
+  const card = document.getElementById('mileageCard');
+  if (!card) return;
+  const cfg = mileageLoadCfg();
+  const noRoute = !state.meta;
+  const planKm = noRoute ? 0 : mileagePlanKm();
+  const factKm = noRoute ? 0 : mileageFactKm();
+  const planRub = (planKm / 100) * cfg.consumption * cfg.price;
+  const factRub = (factKm / 100) * cfg.consumption * cfg.price;
+  const fmtKm = (v, unknown) => unknown ? '—' : `${v.toFixed(1).replace('.', ',')} км`;
+  const elPlanKm = document.getElementById('mileagePlanKm');
+  const elPlanRub = document.getElementById('mileagePlanRub');
+  const elFactKm = document.getElementById('mileageFactKm');
+  const elFactRub = document.getElementById('mileageFactRub');
+  if (elPlanKm) elPlanKm.textContent = fmtKm(planKm, noRoute);
+  if (elPlanRub) elPlanRub.textContent = formatMoney(planRub);
+  if (elFactKm) elFactKm.textContent = fmtKm(factKm, noRoute);
+  if (elFactRub) elFactRub.textContent = formatMoney(factRub);
+  const cIn = document.getElementById('mileageConsumption');
+  const pIn = document.getElementById('mileagePrice');
+  if (cIn && document.activeElement !== cIn) cIn.value = cfg.consumption;
+  if (pIn && document.activeElement !== pIn) pIn.value = cfg.price;
+}
+
+
 let __lrResetArmed = false;
 let __lrResetTimer = null;
 
@@ -3340,8 +3455,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.49.83',
+  version: 'v 1.50.84',
   changes: [
+    { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
     { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
   { v: 'v 1.047', icon: '💡', title: 'Подсказка про светофоры', text: 'Мягкая одноразовая подсказка: нажмите на сводку, чтобы открыть светофоры интервалов на карте' },
@@ -3350,8 +3466,7 @@ const APP_RELEASE = {
     { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
     { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
     { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
-    { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' },
-    { v: 'v 1.040', icon: '⏱️', title: 'Смена интервала по клику и читаемость', text: 'верхний цветной бейдж точки открывает выбор интервала (кроме часовых); шрифты, бейджи и комментарии укрупнены — удобно читать на ходу' }
+    { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' }
   ]
 };
 
@@ -4194,6 +4309,11 @@ if ('serviceWorker' in navigator) {
     + '<button class="gcar-btn gcar-btn-next" id="gcarNext" type="button">Далее</button>'
     + '</div>';
   let gIdx = 0;
+  // v1.050-fix: точки строим один раз; при смене слайда меняем только классы,
+  // иначе CSS transition не срабатывает (узел рождается сразу с финальными стилями)
+  const dotsHost = document.getElementById('gcarDots');
+  dotsHost.innerHTML = SLIDES.map((_, i) => '<button class="gcar-dot" type="button" aria-label="Слайд ' + (i + 1) + ' из 9"></button>').join('');
+  dotsHost.querySelectorAll('.gcar-dot').forEach((d, i) => d.addEventListener('click', () => { gIdx = i; render(); }));
   let tX = 0;
   let tY = 0;
   function render() {
@@ -4203,8 +4323,7 @@ if ('serviceWorker' in navigator) {
     document.getElementById('guideModalTitle').textContent = s.t;
     document.getElementById('gcarText').textContent = s.x;
     const dotsWrap = document.getElementById('gcarDots');
-    dotsWrap.innerHTML = SLIDES.map((_, i) => '<button class="gcar-dot' + (i === gIdx ? ' active' : '') + '" type="button" aria-label="Слайд ' + (i + 1) + ' из 9"></button>').join('');
-    dotsWrap.querySelectorAll('.gcar-dot').forEach((d, i) => d.addEventListener('click', () => { gIdx = i; render(); }));
+    dotsWrap.querySelectorAll('.gcar-dot').forEach((d, i) => d.classList.toggle('active', i === gIdx));
     const prevBtn = document.getElementById('gcarPrev');
     prevBtn.disabled = gIdx === 0;
     prevBtn.style.display = gIdx === 0 ? 'none' : '';
