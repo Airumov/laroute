@@ -4525,3 +4525,45 @@ button, input, select, textarea {
   font-size: 12.5px;
   white-space: nowrap;
 }
+
+
+/* == Скрытая выгрузка среза (v1.050) == */
+
+.dump-btn {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  margin-left: 8px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.dump-btn.hidden {
+  display: none;
+}
+
+.dump-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%) translateY(12px);
+  background: #111827;
+  color: #ffffff;
+  font-size: 12.5px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  z-index: 9999;
+}
+
+.dump-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
