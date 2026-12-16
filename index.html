@@ -48,7 +48,7 @@
     <header class="topbar">
       <div id="brandHomeBtn" class="brand">
         <div class="brand-text">
-          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.51.97</span> <button id="btnDumpSlice" class="dump-btn hidden" type="button">Дамп</button></h1>
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.52.103</span> <button id="btnDumpSlice" class="dump-btn hidden" type="button">Дамп</button></h1>
           <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
@@ -199,10 +199,8 @@
   
   <div class="mileage-card" id="mileageCard">
     <div class="mileage-head">
-      <div class="mileage-titles">
-        <div class="mileage-title">Пробег и топливо</div>
-        <div class="mileage-sub">план по маршруту · итог смены</div>
-      </div>
+      <div class="mileage-title">⛽ Пробег и топливо</div>
+      <div class="mileage-delta is-flat" id="mileageDelta">&mdash;</div>
       <button id="btnMileageSettings" class="mileage-gear" type="button" aria-label="Параметры авто" aria-expanded="false">
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3.2"></circle>
@@ -220,7 +218,6 @@
         <div class="mileage-col-title">Итог дня</div>
         <div class="mileage-km"><b id="mileageFactKm">—</b></div>
         <div class="mileage-rub"><b id="mileageFactRub">0 ₽</b></div>
-        <div class="mileage-delta is-flat" id="mileageDelta">—</div>
       </div>
     </div>
     <div class="mileage-settings hidden" id="mileageSettings">
@@ -465,7 +462,7 @@
     <div class="guide-card whats-new-card">
       <div class="guide-header whats-new-header">
         <div>
-          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.051</span>
+          <span id="whatsNewBadge" class="whats-new-badge">Обновление v 1.052</span>
           <h2 id="whatsNewTitle">Что нового в <span class="la-wordmark la-wordmark-dark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span></h2>
         </div>
         <button id="btnCloseWhatsNew" class="guide-close" type="button" aria-label="Закрыть"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>

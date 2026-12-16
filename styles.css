@@ -3647,7 +3647,8 @@ button, input, select, textarea {
 #viewSettings .stop-card,
 #viewList .panel-card,
 #viewAnalytics .panel-card,
-#viewSettings .panel-card {
+#viewSettings .panel-card,
+#viewAnalytics .mileage-card {
   margin: 0 0 8px 0 !important;
   width: 100% !important;
   border-radius: 26px !important;
@@ -4378,31 +4379,30 @@ button, input, select, textarea {
 
 .mileage-card {
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 14px 14px 12px;
-  margin: 0 12px 12px;
+  border: none;
+  border-radius: 26px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  padding: 16px 18px 14px;
+  margin: 0 0 8px;
   font-variant-numeric: tabular-nums;
 }
 
 .mileage-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
 .mileage-title {
-  font-size: 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
   font-weight: 800;
   color: var(--text);
   letter-spacing: -0.01em;
-}
-
-.mileage-sub {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mileage-gear {
@@ -4435,11 +4435,12 @@ button, input, select, textarea {
   gap: 8px;
 }
 
+/* v 1.51.99: скругление 18px концентрически повторяет радиус карточки (26px) */
 .mileage-col {
   border: 1px solid var(--border);
   background: var(--surface-alt);
-  border-radius: 12px;
-  padding: 8px 10px;
+  border-radius: 18px;
+  padding: 9px 12px;
   min-width: 0;
 }
 
@@ -4461,8 +4462,8 @@ button, input, select, textarea {
 }
 
 .mileage-km {
-  margin-top: 2px;
-  font-size: 15px;
+  margin-top: 3px;
+  font-size: 17px;
   font-weight: 800;
   color: var(--text);
   white-space: nowrap;
@@ -4478,13 +4479,13 @@ button, input, select, textarea {
 
 /* Индикатор экономии/перепробега относительно замороженного Плана (v 1.51.94) */
 .mileage-delta {
-  margin-top: 5px;
+  flex-shrink: 0;
+  margin: 0;
   display: inline-flex;
   align-items: center;
-  max-width: 100%;
-  padding: 3px 7px;
+  padding: 3px 8px;
   border-radius: 8px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
@@ -4505,7 +4506,7 @@ button, input, select, textarea {
 
 .mileage-delta.is-flat {
   color: var(--text-muted);
-  background: var(--surface);
+  background: var(--surface-alt);
 }
 
 .mileage-settings {
@@ -4593,4 +4594,265 @@ button, input, select, textarea {
 .dump-toast.show {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* ---------- v 1.51.102: таймлайн смены — выравнивание по блоку зума ---------- */
+.timeline-root {
+  position: relative;
+}
+
+.timeline-toggle {
+  width: 36px;
+  height: 34px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+  color: #1e293b;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin-top: 6px;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.timeline-toggle svg {
+  display: block;
+}
+
+.timeline-toggle:hover {
+  background: #ffffff;
+  color: var(--primary);
+}
+
+.timeline-toggle:active {
+  transform: scale(0.94);
+}
+
+.timeline-toggle.is-active {
+  color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.timeline-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 36px;
+  height: clamp(280px, 42vh, 340px);
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 20px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+  padding: 0;
+  opacity: 0;
+  transform: translateY(-8px) scaleY(0.94);
+  transform-origin: top center;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.timeline-panel.is-open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.tl-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.tl-edge-top { top: 8px; }
+.tl-edge-bottom { bottom: 8px; }
+
+.tl-track {
+  position: absolute;
+  top: 28px;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.tl-grad {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  border-radius: 999px;
+  height: 0;
+}
+
+.tl-dim {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.58);
+  border-radius: 999px;
+}
+
+.tl-rest {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  bottom: 0;
+  background: #e2e8f0;
+  border-radius: 999px;
+}
+
+.tl-now {
+  position: absolute;
+  left: -3px;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--danger, #ef4444);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.tl-finish {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tl-fin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1e293b;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
+}
+
+.tl-finish b {
+  font-size: 8px;
+  font-weight: 700;
+  color: #64748b;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 6px;
+  padding: 1px 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tl-finish.is-over .tl-fin-dot {
+  background: #ef4444;
+}
+
+.tl-finish.is-over b {
+  color: #ef4444;
+}
+
+.tl-knob {
+  position: absolute;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  z-index: 3;
+}
+
+.tl-bubble {
+  position: absolute;
+  left: calc(100% + 8px);
+  max-width: 200px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.05);
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.timeline-panel.is-open + .tl-bubble {
+  opacity: 1;
+}
+
+.tl-bubble b {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tl-bubble span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leaflet-marker-icon .custom-pin.is-timeline-target {
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.5), 0 2px 8px rgba(15, 23, 42, 0.4);
+  animation: tl-target-pulse 1.6s infinite;
+}
+
+@keyframes tl-target-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.5), 0 2px 8px rgba(15, 23, 42, 0.4); }
+  50% { box-shadow: 0 0 0 7px rgba(59, 130, 246, 0.28), 0 2px 8px rgba(15, 23, 42, 0.4); }
+}
+
+/* v 1.51.102: кнопка таймлайна скрывается вместе с зумом при открытом попапе маркера */
+#viewMap.has-open-popup .timeline-root {
+  display: none !important;
+}
+
+/* v 1.52.103: новогодняя ёлочка на плановой точке таймлайна */
+.custom-pin.is-timeline-target::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2211%22%20fill%3D%22%23ffffff%22%2F%3E%3Cpath%20d%3D%22M12%201.2l1.1%202.2%202.4.3-1.75%201.7.4%202.4-2.15-1.15-2.15%201.15.4-2.4-1.75-1.7%202.4-.3z%22%20fill%3D%22%23f6c247%22%2F%3E%3Cpath%20d%3D%22M12%205.6L15.9%2010.6h-2.5l2.9%203.8h-3.1l2.6%203.6H8.2l2.6-3.6H7.7l2.9-3.8h-2.5z%22%20fill%3D%22%232e7d43%22%2F%3E%3Crect%20x%3D%2211%22%20y%3D%2218.2%22%20width%3D%222%22%20height%3D%222.7%22%20rx%3D%220.7%22%20fill%3D%22%238d5a2b%22%2F%3E%3Ccircle%20cx%3D%2210.3%22%20cy%3D%2213.4%22%20r%3D%220.85%22%20fill%3D%22%23e5484d%22%2F%3E%3Ccircle%20cx%3D%2213.9%22%20cy%3D%2212.2%22%20r%3D%220.85%22%20fill%3D%22%23f6c247%22%2F%3E%3Ccircle%20cx%3D%2212.1%22%20cy%3D%2216.2%22%20r%3D%220.85%22%20fill%3D%22%23e5484d%22%2F%3E%3C%2Fsvg%3E") no-repeat center / contain;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.35));
+  z-index: 3;
+  pointer-events: none;
+  animation: xmas-pop 0.25s ease;
+}
+@keyframes xmas-pop {
+  from { opacity: 0; transform: scale(0.4); }
+  to   { opacity: 1; transform: scale(1); }
 }

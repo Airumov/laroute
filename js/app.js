@@ -530,6 +530,9 @@ function saveDailySessionNow(forcePrimary = false) {
       forcePrimary || !existing.primaryRoute || primaryKey === routeKey || !primaryHasProgress;
 
     if (shouldUpdatePrimary) {
+      // v 1.51.98: замороженный План хранится внутри дневной сессии — при переключении
+      // между маршрутниками отдельный ключ перезаписывается, а план смены остаётся нетронутым
+      const curPlan = mileagePlanLoad();
       existing.primaryRoute = {
         routeKey,
         meta: state.meta,
@@ -545,7 +548,8 @@ function saveDailySessionNow(forcePrimary = false) {
         shiftStartMin: state.shiftStartMin,
         serviceMinPerOrder: state.serviceMinPerOrder,
         returnToWarehouse: state.returnToWarehouse,
-        outlierThresholdKm: state.outlierThresholdKm
+        outlierThresholdKm: state.outlierThresholdKm,
+        mileagePlan: curPlan && curPlan.sig === routeKey ? curPlan : null
       };
     }
 
@@ -1052,8 +1056,18 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
 
   // v 1.51.88: сброс замороженного плана только при загрузке ДРУГОГО маршрутника
   // (сигнатура или число заказов отличается) — при перезагрузке того же листа план сохраняется
+  // v 1.51.98: при возврате в смену через «Продолжить» План восстанавливается из
+  // дневной сессии (primaryRoute.mileagePlan) — отдельный ключ мог быть перезаписан
+  // другим маршрутником, а план смены внутри сессии остался нетронутым
   const nextSig = data.meta ? getRouteProgressKey(data.meta) : null;
-  const prevPlan = mileagePlanLoad();
+  let prevPlan = mileagePlanLoad();
+  if (nextSig && restored && restored.routeKey === nextSig &&
+      restored.mileagePlan && restored.mileagePlan.sig === nextSig &&
+      Number.isFinite(restored.mileagePlan.planKm) && restored.mileagePlan.planKm > 0 &&
+      (!prevPlan || prevPlan.sig !== nextSig || !(Number.isFinite(prevPlan.planKm) && prevPlan.planKm > 0))) {
+    mileagePlanSave({ ...restored.mileagePlan });
+    prevPlan = mileagePlanLoad();
+  }
   if (prevPlan && (!nextSig || prevPlan.sig !== nextSig ||
       (prevPlan.ordersN != null && Array.isArray(data.orders) && data.orders.length && prevPlan.ordersN !== data.orders.length))) {
     try { localStorage.removeItem(MILEAGE_PLAN_KEY); } catch (e) { /* ignore */ }
@@ -3740,17 +3754,56 @@ function mileagePlanSave(plan) {
   try { localStorage.setItem(MILEAGE_PLAN_KEY, JSON.stringify(plan)); } catch (e) { /* ignore */ }
 }
 
+// v 1.51.98: аварийный расчёт прямых перегонов по ВСЕМ неотменённым точкам листа
+// (включая уже закрытые). Нужен, когда план фиксируется посреди смены, а
+// analysis.totalRouteKm уже считается только по остатку. Вызывается редко,
+// на глубоких копиях точек, чтобы не задеть живые ETA и recommendedIndex.
+let mileageFullSheetCache = { sig: null, n: -1, km: 0 };
+function mileageFullSheetStraightKm() {
+  const sig = state.meta ? getRouteProgressKey(state.meta) : null;
+  const n = state.orders.length;
+  if (sig && mileageFullSheetCache.sig === sig && mileageFullSheetCache.n === n) return mileageFullSheetCache.km;
+  let km = 0;
+  try {
+    const stops = JSON.parse(JSON.stringify(state.stops.filter((s) => !isStopCancelled(s))));
+    if (stops.length) {
+      const full = analyzeOutliersAndRoute(
+        stops,
+        state.outlierThresholdKm,
+        state.warehouse,
+        state.returnToWarehouse,
+        state.serviceMinPerOrder,
+        state.shiftStartMin,
+        null,
+        (legKm) => getLearnedSpeedKmh(legKm),
+        state.cancelledOrders
+      );
+      if (full && Number.isFinite(full.totalRouteKm)) km = full.totalRouteKm;
+    }
+  } catch {
+    km = 0;
+  }
+  mileageFullSheetCache = { sig, n, km };
+  return km;
+}
+
 // Фиксация плана один раз на сигнатуру маршрута (дата + смена/маршрут из шапки PDF).
-// v 1.51.97: до первого OSRM сразу пишется первичный план (прямые перегоны x 1.35,
-// osrmLocked: false). Нулевой план не пишется вовсе — раньше он замораживался на всю
-// смену (ensure и OsrmUpdate замыкались на p.sig === sig). Первый полный OSRM
-// уточняет план (osrmLocked: true), дальше он не меняется до загрузки нового PDF.
+// До первого OSRM пишется первичный план (прямые перегоны x 1.35, osrmLocked: false);
+// нулевой план не пишется вовсе. Первый полный OSRM уточняет план (osrmLocked: true),
+// дальше он не меняется до загрузки нового PDF. Если часть точек уже закрыта,
+// эталонный план считается по всему листу (см. mileageFullSheetStraightKm).
 function mileagePlanEnsure() {
   const sig = state.meta ? getRouteProgressKey(state.meta) : null;
   if (!sig) return;
   const p = mileagePlanLoad();
   if (p && p.sig === sig && p.planKm > 0) return;
-  const km = (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) ? state.analysis.totalRouteKm : 0;
+  // v 1.51.99: не фиксируем план, пока часть точек ещё геокодируется — иначе план
+  // застывает по неполной гео-карте (в демо это выглядело как «План: 3,8 км»)
+  const geoPending = state.stops.some((s) => !isStopCancelled(s) && s.geocodeStatus === 'pending');
+  if (geoPending) return;
+  const closedNow = state.stops.filter((s) => !isStopCancelled(s) && isStopDone(s)).length;
+  let km = (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) ? state.analysis.totalRouteKm : 0;
+  if (closedNow > 0) km = mileageFullSheetStraightKm();
   if (!(km > 0)) return;
   mileagePlanSave({ sig, planKm: +(km * 1.35).toFixed(1), roadFactor: 1.35, osrmLocked: false, lockedAt: Date.now(), ordersN: state.orders.length || null });
 }
@@ -3771,6 +3824,9 @@ function mileagePlanOsrmUpdate(distanceKm) {
   const factor = straight ? Math.min(2.2, Math.max(1.0, distanceKm / straight)) : null;
   mileagePlanSave({ sig, planKm: +distanceKm.toFixed(1), roadFactor: factor, osrmLocked: true, lockedAt: Date.now(), ordersN: state.orders.length || null });
   renderMileageCard();
+  // v 1.51.98: сразу кладём зафиксированный план в дневную сессию, чтобы он
+  // пережил переключение на другой маршрутник и возврат по кнопке «Продолжить»
+  saveDailySession();
 }
 
 function mileagePlanLocked() {
@@ -3910,15 +3966,16 @@ function renderMileageCard() {
   const planRub = Math.round((planKm / 100) * cfg.consumption * cfg.price);
   const foreTotalRub = Math.round((foreTotalKm / 100) * cfg.consumption * cfg.price);
   const fmtKm = (v, unknown) => unknown ? '—' : `${v.toFixed(1).replace('.', ',')} км`;
-  const fmtRub = (v) => `${v.toLocaleString('ru-RU')} ₽`;
+  // v 1.51.99: нижняя строка плитки — литры и стоимость (X,X л · Y ₽)
+  const fmtLitRub = (km) => `${((km / 100) * cfg.consumption).toFixed(1).replace('.', ',')} л · ${Math.round((km / 100) * cfg.consumption * cfg.price).toLocaleString('ru-RU')} ₽`;
   const elPlanKm = document.getElementById('mileagePlanKm');
   const elPlanRub = document.getElementById('mileagePlanRub');
   const elFactKm = document.getElementById('mileageFactKm');
   const elFactRub = document.getElementById('mileageFactRub');
   if (elPlanKm) elPlanKm.textContent = fmtKm(planKm, noRoute);
-  if (elPlanRub) elPlanRub.textContent = fmtRub(planRub);
+  if (elPlanRub) elPlanRub.textContent = fmtLitRub(planKm);
   if (elFactKm) elFactKm.textContent = fmtKm(foreTotalKm, noRoute);
-  if (elFactRub) elFactRub.textContent = fmtRub(foreTotalRub);
+  if (elFactRub) elFactRub.textContent = fmtLitRub(foreTotalKm);
   const elDelta = document.getElementById('mileageDelta');
   if (elDelta) {
     if (noRoute || !fore) {
@@ -4165,18 +4222,18 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.51.97',
+  version: 'v 1.52.103',
   changes: [
+    { v: 'v 1.052', icon: '🎄', title: 'Таймлайн смены', text: 'Вертикальная шкала дня (9–21) на карте с прогнозом вашего положения по времени, точкой финиша.' },
     { v: 'v 1.051', icon: '🚀', title: 'Батл с алгоритмом и плавная карта', text: 'Сквозной прогноз пробега и топлива на день с индикатором экономии/перепробега против плана, ускоренная карта без лагов (Canvas-маршрут и оптимизация FPS) и точный поиск ближайшего дома для новых корпусов и пригородов.' },
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
     { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
-  { v: 'v 1.047', icon: '💡', title: 'Подсказка про светофоры', text: 'Мягкая одноразовая подсказка: нажмите на сводку, чтобы открыть светофоры интервалов на карте' },
+    { v: 'v 1.047', icon: '💡', title: 'Подсказка про светофоры', text: 'Мягкая одноразовая подсказка: нажмите на сводку, чтобы открыть светофоры интервалов на карте' },
     { v: 'v 1.046', icon: '🌥️', title: 'Контрастный фон экранов', text: 'подложка вкладок «Маршрута», «Районов» и «Настроек» и верхняя шапка стали на пару тонов темнее — светло-пастельные карточки маршрута чётко выделяются и не сливаются; парящие капсулы интервалов и плавное растворение карточек на границах сверху и снизу сохранены' },
     { v: 'v 1.045', icon: '🗺️', title: 'Карточка точки на карте', text: 'единый стиль с карточками маршрута: шрифт Manrope, чистый белый фон, аккуратный круглый крестик закрытия, телефон-пилюля и компактный ряд кнопок без иконок — окно стало заметно ниже' },
     { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
-    { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
-    { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
+    { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' }
   ]
 };
 
@@ -5083,4 +5140,367 @@ if ('serviceWorker' in navigator) {
   document.getElementById('gcarNext').addEventListener('click', nextSlide);
   window.gcarReset = () => {gIdx = 0; render(); };
   render();
+})();
+
+// ---------- v 1.51.99: вертикальный таймлайн смены (09:00-21:00) ----------
+const TL_START = 540;
+const TL_END = 1260;
+const tlState = {
+  open: false,
+  panel: null, track: null, knob: null, grad: null, dim: null, rest: null,
+  root: null,
+  now: null, finish: null, finishTime: null,
+  bubble: null, bubbleTime: null, bubbleText: null, btn: null,
+  layer: null, marker: null,
+  segs: null,
+  curMin: TL_START,
+  pendingLL: null,
+  raf: 0,
+  nowTimer: 0,
+  targetStopId: null
+};
+
+function tlTimeStr(min) { return formatMinutesAsTime(Math.round(min)); }
+
+function tlShortAddr(a) {
+  let s = String(a || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/,\s*г\.?\s*Пермь[^,]*/gi, '').replace(/^г\.?\s*Пермь,\s*/gi, '');
+  const parts = s.split(',').map((x) => x.trim()).filter(Boolean);
+  if (parts.length >= 2) return parts[0].slice(0, 30) + ', ' + parts[1].slice(0, 10);
+  return s.slice(0, 44);
+}
+
+function tlStopNum(stop) {
+  if (Number.isFinite(stop.recommendedIndex)) return stop.recommendedIndex;
+  const o = (stop.orders && stop.orders[0]) || null;
+  return o && Number.isFinite(o.num) ? o.num : '?';
+}
+
+function tlColorOf(stop) {
+  return (state.intervalColors && state.intervalColors[stop.primaryInterval]) || '#2563eb';
+}
+
+function tlBuild() {
+  const segs = [];
+  const ticks = [];
+  const svc = Math.max(5, Math.min(20, Number(state.serviceMinPerOrder) || 10));
+  const doneMap = loadDoneAtMap();
+  const today = getLocalDayKey();
+  const sameDay = (ms) => {
+    try {
+      const d = new Date(ms);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` === today;
+    } catch (e) { return false; }
+  };
+  const closed = [];
+  const active = [];
+  for (const s of state.stops) {
+    if (isStopCancelled(s)) continue;
+    if (isStopDone(s)) {
+      const ts = (s.orders || []).map((o) => doneMap[o.orderId]).find(Number.isFinite);
+      if (ts && sameDay(ts)) closed.push({ stop: s, min: new Date(ts).getHours() * 60 + new Date(ts).getMinutes() });
+    } else if (Number.isFinite(s.recommendedIndex)) {
+      active.push(s);
+    }
+  }
+  closed.sort((a, b) => a.min - b.min);
+  active.sort((a, b) => (a.recommendedIndex || 9999) - (b.recommendedIndex || 9999));
+  const wh = state.warehouse && Number.isFinite(state.warehouse.lat) ? state.warehouse : null;
+  const llOf = (s) => (Number.isFinite(s.lat) && Number.isFinite(s.lng) ? [s.lat, s.lng] : null);
+  let cur = TL_START;
+  let lastLL = wh ? [wh.lat, wh.lng] : null;
+  const startMin = Number.isFinite(state.shiftStartMin) ? state.shiftStartMin : 540;
+  if (startMin > TL_START) {
+    const to = Math.min(startMin, TL_END);
+    segs.push({ type: 'prep', from: TL_START, to, fromLL: lastLL, toLL: lastLL, label: 'Старт со склада' });
+    cur = to;
+  }
+  for (const d of closed) {
+    const at = Math.max(cur, d.min);
+    const ll = llOf(d.stop);
+    if (ll) ticks.push({ min: at, color: tlColorOf(d.stop), done: true, stop: d.stop });
+    if (!ll) continue;
+    if (cur < at && lastLL) segs.push({ type: 'drive', from: cur, to: at, stop: d.stop, fromLL: lastLL, toLL: ll, label: 'Еду к #' + tlStopNum(d.stop) + ' · ' + tlShortAddr(d.stop.rawAddress || d.stop.address) });
+    const to = at + svc;
+    segs.push({ type: 'service', from: at, to, stop: d.stop, fromLL: ll, toLL: ll, label: 'На точке #' + tlStopNum(d.stop) + ' (' + tlTimeStr(at) + '\u2013' + tlTimeStr(to) + ')' });
+    lastLL = ll;
+    cur = to;
+  }
+  for (const s of active) {
+    const ll = llOf(s);
+    const eta = Number.isFinite(s.etaMinutes) ? s.etaMinutes : null;
+    ticks.push({ min: eta != null ? eta : Math.min(cur, TL_END), color: tlColorOf(s), done: false, stop: s });
+    if (!ll || eta == null) continue;
+    if (cur < eta) segs.push({ type: 'drive', from: cur, to: eta, stop: s, fromLL: lastLL, toLL: ll, label: 'Еду к #' + tlStopNum(s) + ' · ' + tlShortAddr(s.rawAddress || s.address) });
+    const eta2 = Math.max(cur, eta);
+    const dep = Math.max(eta2 + 1, Number.isFinite(s.departureMinutes) && s.departureMinutes > eta2 ? s.departureMinutes : eta2 + svc);
+    segs.push({ type: 'service', from: eta2, to: dep, stop: s, fromLL: ll, toLL: ll, label: 'На точке #' + tlStopNum(s) + ' (' + tlTimeStr(eta2) + '\u2013' + tlTimeStr(dep) + ')' });
+    lastLL = ll;
+    cur = dep;
+  }
+  const a = state.analysis;
+  let finish = a && Number.isFinite(a.warehouseReturnTimeMin) && a.warehouseReturnTimeMin > 0 ? a.warehouseReturnTimeMin : null;
+  if (finish == null || finish < cur) finish = cur;
+  if (wh && Number.isFinite(wh.lat) && Number.isFinite(wh.lng) && state.returnToWarehouse && lastLL && finish > cur) {
+    segs.push({ type: 'return', from: cur, to: Math.max(finish, cur + 1), fromLL: lastLL, toLL: [wh.lat, wh.lng], label: 'Финиш на складе · ' + tlTimeStr(finish) });
+  }
+  ticks.sort((x, y) => x.min - y.min);
+  return { segs, ticks, finish };
+}
+
+function tlFindSeg(min) {
+  const b = tlState.segs;
+  if (!b) return null;
+  for (const s of b.segs) if (min >= s.from && min < s.to) return s;
+  return null;
+}
+
+function buildIntervalGradient() {
+  const S = tlState;
+  if (!S.grad) return;
+  const b = S.segs;
+  const fp = b && Number.isFinite(b.finish) && b.finish > 0
+    ? Math.max(0, Math.min(1, (b.finish - TL_START) / (TL_END - TL_START))) : 0;
+  if (fp <= 0) { S.grad.style.background = 'none'; return; }
+  const pts = [];
+  for (const seg of b.segs) {
+    if (seg.type !== 'service' || !seg.stop) continue;
+    const color = tlColorOf(seg.stop);
+    if (!color) continue;
+    pts.push([seg.from, color]);
+  }
+  if (!pts.length) { S.grad.style.background = 'var(--primary)'; return; }
+  pts.sort((a, c) => a[0] - c[0]);
+  const stops = [];
+  let prevPct = 0;
+  for (const [min, color] of pts) {
+    const pct = Math.max(0, Math.min(100, ((min - TL_START) / (TL_END - TL_START)) * 100));
+    if (pct < prevPct) pct = prevPct;
+    stops.push(color + ' ' + pct.toFixed(2) + '%');
+    prevPct = pct;
+  }
+  if (prevPct < 100) stops.push(stops[stops.length - 1].split(' ')[0] + ' 100%');
+  S.grad.style.background = 'linear-gradient(to bottom, ' + stops.join(', ') + ')';
+}
+
+function tlLabelAt(min) {
+  const b = tlState.segs;
+  if (!b) return state.meta ? 'Загрузка данных\u2026' : 'Нет маршрута';
+  if (min >= b.finish) return (state.returnToWarehouse && state.warehouse && Number.isFinite(state.warehouse.lat) ? 'Финиш на складе' : 'Финиш маршрута');
+  const seg = tlFindSeg(min);
+  return seg ? seg.label : 'Свободное время';
+}
+
+function tlLatLngAt(min) {
+  const seg = tlFindSeg(min);
+  if (!seg || !seg.fromLL) return null;
+  if (seg.type === 'service' || seg.type === 'prep') return seg.toLL || seg.fromLL;
+  const span = seg.to - seg.from;
+  const f = span > 0 ? Math.max(0, Math.min(1, (min - seg.from) / span)) : 0;
+  if (!seg.toLL) return seg.fromLL;
+  return [seg.fromLL[0] + (seg.toLL[0] - seg.fromLL[0]) * f, seg.fromLL[1] + (seg.toLL[1] - seg.fromLL[1]) * f];
+}
+
+function tlHighlightSet(stopId) {
+  const m = markerByStopId.get(stopId);
+  const el = m && m.getElement ? m.getElement() : null;
+  if (!el) return;
+  const pin = el.querySelector('.custom-pin');
+  if (pin) pin.classList.add('is-timeline-target');
+}
+
+function tlHighlightClear() {
+  const S = tlState;
+  if (!S.targetStopId) return;
+  const m = markerByStopId.get(S.targetStopId);
+  const el = m && m.getElement ? m.getElement() : null;
+  if (el) {
+    const pin = el.querySelector('.custom-pin');
+    if (pin) pin.classList.remove('is-timeline-target');
+  }
+  S.targetStopId = null;
+}
+
+function tlApply() {
+  const S = tlState;
+  if (!S.open || !S.track) return;
+  S.curMin = Math.max(TL_START, Math.min(TL_END, S.curMin));
+  const r = (S.curMin - TL_START) / (TL_END - TL_START);
+  S.knob.style.top = (r * 100) + '%';
+  const fp = S.segs && Number.isFinite(S.segs.finish) && S.segs.finish > 0
+    ? Math.max(0, Math.min(1, (S.segs.finish - TL_START) / (TL_END - TL_START))) : r;
+  S.grad.style.height = (fp * 100) + '%';
+  const dimTop = Math.min(r, fp);
+  S.dim.style.top = (dimTop * 100) + '%';
+  S.dim.style.height = (Math.max(0, fp - dimTop) * 100) + '%';
+  S.rest.style.top = (fp * 100) + '%';
+  const rect = S.track.getBoundingClientRect();
+  const rrect = S.root.getBoundingClientRect();
+  S.bubble.style.top = (rect.top - rrect.top + r * rect.height) + 'px';
+  S.bubbleTime.textContent = tlTimeStr(S.curMin);
+  S.bubbleText.textContent = tlLabelAt(S.curMin);
+  const b = S.segs;
+  if (b && Number.isFinite(b.finish) && b.finish > 0) {
+    const over = b.finish > TL_END + 0.5;
+    const fr = Math.max(0, Math.min(1, (b.finish - TL_START) / (TL_END - TL_START)));
+    S.finish.hidden = false;
+    S.finish.style.top = (fr * 100) + '%';
+    S.finish.classList.toggle('is-over', over);
+    S.finishTime.textContent = tlTimeStr(b.finish);
+  } else S.finish.hidden = true;
+  S.pendingLL = tlLatLngAt(S.curMin);
+  if (!S.raf) S.raf = requestAnimationFrame(tlFrame);
+  const seg = tlFindSeg(S.curMin);
+  const tid = seg && seg.stop && seg.type !== 'return' && seg.type !== 'prep' ? seg.stop.id : null;
+  if (tid !== S.targetStopId) {
+    tlHighlightClear();
+    S.targetStopId = tid;
+    if (tid) tlHighlightSet(tid);
+  }
+}
+
+function tlFrame() {
+  const S = tlState;
+  S.raf = 0;
+  if (!S.open || S.pendingLL == null) return;
+  if (!S.layer) S.layer = L.layerGroup().addTo(map);
+  if (!map.hasLayer(S.layer)) S.layer.addTo(map);
+  if (!S.marker) {
+    S.marker = L.marker(S.pendingLL, {
+      icon: L.divIcon({ className: '', html: '<div class="timeline-cursor"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }),
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 3000
+    });
+    S.layer.addLayer(S.marker);
+  } else S.marker.setLatLng(S.pendingLL);
+  S.pendingLL = null;
+}
+
+function tlRenderTicks() {
+  const S = tlState;
+  if (!S.ticks) return;
+  S.ticks.innerHTML = '';
+  const b = S.segs;
+  if (!b) return;
+  const frag = document.createDocumentFragment();
+  for (const tk of b.ticks) {
+    const r = Math.max(0, Math.min(1, (tk.min - TL_START) / (TL_END - TL_START)));
+    const el = document.createElement('div');
+    el.className = 'tl-tick' + (tk.done ? ' is-done' : '');
+    el.style.top = (r * 100) + '%';
+    el.style.background = tk.color;
+    el.title = 'Точка #' + tlStopNum(tk.stop) + ' · ' + tlTimeStr(tk.min) + (tk.done ? ' (закрыта)' : '');
+    frag.appendChild(el);
+  }
+  S.ticks.appendChild(frag);
+}
+
+function tlNowRender() {
+  const el = tlState.now;
+  if (!el) return;
+  const n = new Date();
+  const min = n.getHours() * 60 + n.getMinutes();
+  if (min < TL_START || min > TL_END) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.style.top = (((min - TL_START) / (TL_END - TL_START)) * 100) + '%';
+  el.title = 'Сейчас · ' + tlTimeStr(min);
+}
+
+function tlOpenPanel() {
+  const S = tlState;
+  S.open = true;
+  S.panel.classList.add('is-open');
+  S.btn.classList.add('is-active');
+  S.btn.setAttribute('aria-expanded', 'true');
+  S.segs = tlBuild();
+  buildIntervalGradient();
+  const n = new Date();
+  const nm = n.getHours() * 60 + n.getMinutes();
+  S.curMin = Math.max(TL_START, Math.min(TL_END, Math.round(nm / 10) * 10));
+  tlApply();
+  tlNowRender();
+  clearInterval(S.nowTimer);
+  S.nowTimer = setInterval(tlNowRender, 30000);
+}
+
+function tlClosePanel() {
+  const S = tlState;
+  S.open = false;
+  S.panel.classList.remove('is-open');
+  S.btn.classList.remove('is-active');
+  S.btn.setAttribute('aria-expanded', 'false');
+  tlHighlightClear();
+  if (S.layer && map && map.hasLayer(S.layer)) map.removeLayer(S.layer);
+  if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
+  clearInterval(S.nowTimer);
+  S.nowTimer = 0;
+}
+
+function tlToggle() { tlState.open ? tlClosePanel() : tlOpenPanel(); }
+
+function tlPointerToMin(e) {
+  const rect = tlState.track.getBoundingClientRect();
+  const r = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+  return TL_START + r * (TL_END - TL_START);
+}
+
+function initTimeline() {
+  if (!window.L || !map || tlState.btn) return;
+  const root = L.DomUtil.create('div', 'timeline-root');
+  root.innerHTML = '<button id="tlBtn" class="timeline-toggle" type="button" title="Таймлайн смены" aria-label="Таймлайн смены" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></button>'
+    + '<div class="timeline-panel" id="tlPanel">'
+    + '<span class="tl-edge tl-edge-top">9</span>'
+    + '<span class="tl-edge tl-edge-bottom">21</span>'
+    + '<div class="tl-track" id="tlTrack">'
+    + '<div class="tl-grad" id="tlGrad"></div>'
+    + '<div class="tl-dim" id="tlDim"></div>'
+    + '<div class="tl-rest" id="tlRest"></div>'
+    + '<div class="tl-now" id="tlNow" style="display:none"></div>'
+    + '<div class="tl-finish" id="tlFinish" hidden><i class="tl-fin-dot"></i><b id="tlFinishTime"></b></div>'
+    + '<div class="tl-knob" id="tlKnob"></div>'
+    + '</div>'
+    + '</div>'
+    + '<div class="tl-bubble" id="tlBubble"><b id="tlBubbleTime"></b><span id="tlBubbleText"></span></div>';
+  L.DomEvent.disableClickPropagation(root);
+  L.DomEvent.disableScrollPropagation(root);
+  const S = tlState;
+  S.btn = root.querySelector('#tlBtn');
+  S.panel = root.querySelector('#tlPanel');
+  S.root = root;
+  S.track = root.querySelector('#tlTrack');
+  S.knob = root.querySelector('#tlKnob');
+  S.grad = root.querySelector('#tlGrad');
+  S.dim = root.querySelector('#tlDim');
+  S.rest = root.querySelector('#tlRest');
+  S.now = root.querySelector('#tlNow');
+  S.finish = root.querySelector('#tlFinish');
+  S.finishTime = root.querySelector('#tlFinishTime');
+  S.bubble = root.querySelector('#tlBubble');
+  S.bubbleTime = root.querySelector('#tlBubbleTime');
+  S.bubbleText = root.querySelector('#tlBubbleText');
+  S.btn.addEventListener('click', (e) => { e.preventDefault(); tlToggle(); });
+  S.track.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const move = (ev) => { tlState.curMin = Math.max(TL_START, Math.min(TL_END, Math.round(tlPointerToMin(ev) / 10) * 10)); tlApply(); };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    move(e);
+  });
+  const TlControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() { return root; }
+  });
+  map.addControl(new TlControl());
+}
+
+(function tlWaitMap() {
+  if (window.L && map) { initTimeline(); return; }
+  setTimeout(tlWaitMap, 150);
 })();
