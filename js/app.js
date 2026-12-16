@@ -101,6 +101,43 @@ const CITY_WAREHOUSES = {
   'н. новгород': WAREHOUSE_NNOVGOROD
 };
 
+// v 1.53.110: авто-депо для маршрутников по области без города в МЛ:
+// если город не найден в CITY_WAREHOUSES, берём ближайшее депо к медиане
+// геокодированных точек маршрута (в пределах DEPOT_AUTO_MAX_KM).
+const DEPOT_AUTO_MAX_KM = 60;
+
+function routeHaversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function routeMedianPoint(stops) {
+  const pts = (Array.isArray(stops) ? stops : []).filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
+  if (pts.length < 2) return null;
+  const lats = pts.map((s) => s.lat).sort((a, b) => a - b);
+  const lngs = pts.map((s) => s.lng).sort((a, b) => a - b);
+  const mid = (arr) => (arr.length % 2 ? arr[(arr.length - 1) / 2] : (arr[arr.length / 2 - 1] + arr[arr.length / 2]) / 2);
+  return { lat: mid(lats), lng: mid(lngs) };
+}
+
+function nearestDepotToMedian(stops) {
+  const med = routeMedianPoint(stops);
+  if (!med) return null;
+  let best = null;
+  let bestKm = Infinity;
+  for (const wh of Object.values(CITY_WAREHOUSES)) {
+    if (!wh || !Number.isFinite(wh.lat) || !Number.isFinite(wh.lng)) continue;
+    const km = routeHaversineKm(med.lat, med.lng, wh.lat, wh.lng);
+    if (km < bestKm) { bestKm = km; best = wh; }
+  }
+  return bestKm <= DEPOT_AUTO_MAX_KM ? best : null;
+}
+
 function loadWarehouse() {
   try {
     const raw = localStorage.getItem(WAREHOUSE_STORAGE_KEY);
@@ -130,8 +167,12 @@ function applyCityWarehouse(stops) {
     const city = detectMainCity(stops);
     if (!city) return;
     const key = city.toLowerCase().replace(/ё/g, 'е').replace(/^(городской округ|город|гор|г)\s+/, '').trim();
-    const wh = CITY_WAREHOUSES[key];
-    if (!wh) return;
+    let wh = CITY_WAREHOUSES[key];
+    if (!wh) {
+      // v 1.53.110: город не из базы складов — ближайшее депо к медиане точек маршрута
+      wh = nearestDepotToMedian(stops);
+      if (!wh) return;
+    }
     const current = (state.warehouse?.address || '').trim().toLowerCase().replace(/ё/g, 'е');
     const target = wh.address.trim().toLowerCase().replace(/ё/g, 'е');
     if (current === target) return;
@@ -921,7 +962,9 @@ function recalculateAnalysis() {
       s.isOutlier = false;
     }
     // Телефон из базы частых переносов — для пульсации маркера и плашки в карточке
-    s.hasReschedulePhone = matchStopRescheduleClient(s, state.reschedulePhoneHashes);
+    s.hasReschedulePhone =
+      matchStopRescheduleClient(s, state.reschedulePhoneHashes) ||
+      (state.isDemoRoute && s.orders.some((o) => o.demoReschedule));
     // Детектор ПВЗ: заказ оформлен на адрес пункта выдачи вместо самовывоза?
     s.pvzPoint = matchPvzPoint(s.rawAddress, s.lat, s.lng, state.pvzPoints);
   }
@@ -1152,6 +1195,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
     });
     if (state.geocodeAbort !== abortCtrl) return;
     els.progressBanner.classList.add('hidden');
+    applyCityWarehouse(state.stops);
     recalculateAnalysis();
     renderAll();
     fitMapToStops();
@@ -1639,6 +1683,7 @@ function renderMap() {
       const isMultiOrder = stop.orders.length >= 2;
       const baseSize = isMultiOrder ? 32 : state.showRouteLine ? 28 : 22;
       const size = isShortWindow ? baseSize + 5 : baseSize;
+      const isSwapRisk = !!bestSwapRisk(stop);
       const isReschedule = !!(stop.hasReschedulePhone && state.workMode === 'planning');
       const isMagnetic = !!(state.magneticTarget && state.magneticTarget.id === stop.id);
 
@@ -1646,7 +1691,7 @@ function renderMap() {
       const iconSig = [
         plotLat.toFixed(6), plotLng.toFixed(6), String(size), color,
         isShortWindow ? '1' : '0', isMultiOrder ? '1' : '0', stop.isOutlier ? '1' : '0',
-        isReschedule ? '1' : '0', isMagnetic ? '1' : '0', done ? '1' : '0', cancelled ? '1' : '0',
+        isReschedule ? '1' : '0', isSwapRisk ? '1' : '0', isMagnetic ? '1' : '0', done ? '1' : '0', cancelled ? '1' : '0',
         String(label)
       ].join('|');
 
@@ -1665,6 +1710,8 @@ function renderMap() {
           isMultiOrder ? 'is-multi-order' : ''
         } ${stop.isOutlier ? 'is-outlier' : ''} ${
           isReschedule ? 'is-reschedule' : ''
+        } ${
+          isSwapRisk ? 'is-swap-risk' : ''
         } ${
           isMagnetic ? 'is-magnetic' : ''
         } ${
@@ -1929,7 +1976,7 @@ function buildPopupElement(stop) {
       const done = state.doneOrders.has(o.orderId);
       const cancelled = state.cancelledOrders.has(o.orderId);
       const col = state.intervalColors[o.interval] || (state.intervalColors[stop.primaryInterval] || '#0891b2');
-      const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
+      const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes) || (state.isDemoRoute && o.demoReschedule);
       return `
         <div class="popup-order-item" style="${done || cancelled ? 'opacity:0.5;' : ''}">
           <div><strong>${escapeHtml(o.client)}</strong>${
@@ -2242,7 +2289,7 @@ function renderList() {
       const ordersHtml = stop.orders
         .map((o) => {
           const oDone = state.doneOrders.has(o.orderId);
-          const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes);
+          const oResched = matchOrderReschedulePhone(o, state.reschedulePhoneHashes) || (state.isDemoRoute && o.demoReschedule);
           return `
             <div class="order-subcard" style="${oDone ? 'opacity:0.55;' : ''}">
               <div class="order-row-top">
@@ -2702,6 +2749,7 @@ function renderAnalyticsInner() {
         }
       });
       els.progressBanner.classList.add('hidden');
+      applyCityWarehouse(state.stops);
       recalculateAnalysis();
       renderAll();
       fitMapToStops();
@@ -2726,6 +2774,15 @@ function renderAnalyticsInner() {
       saveDailySession();
       renderAll();
     });
+  }
+}
+
+// v 1.53.104: сохранённый ключ DaData (пусто — используется встроенный в geocoder.js)
+function dadataTokenSavedValue() {
+  try {
+    return localStorage.getItem('laroute_dadata_token_v1') || '';
+  } catch {
+    return '';
   }
 }
 
@@ -2806,6 +2863,16 @@ function renderSettings() {
       <label class="checkbox-row setting-row" for="chkShowPvz"><span class="setting-row-text"><span>Показывать ПВЗ на карте</span></span><input class="toggle-input" id="chkShowPvz" type="checkbox" ${state.showPvz ? 'checked' : ''} /><span class="toggle-switch"><span class="toggle-slider"></span></span></label>
       <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
         17 точек самовывоза Lamoda по Перми + авто-детектор заказов, оформленных на адрес ПВЗ.
+      </p>
+    </div>
+
+    <div class="panel-card">
+      <h3><span>${ic('map')} Геокодер DaData</span></h3>
+      <label style="font-size:12px;display:block;margin-bottom:4px;" for="dadataTokenInput">API-ключ DaData (опционально)</label>
+      <input id="dadataTokenInput" class="search-input" type="text" autocomplete="off" spellcheck="false"
+        placeholder="Встроенный ключ из кода" value="${escapeHtml(dadataTokenSavedValue())}" style="font-size:12px;" />
+      <p style="font-size:11.5px;color:#64748b;margin-top:6px;">
+        Подсказки адресов для городов вне офлайн-баз. Пусто — встроенный ключ (10 000 запросов/сутки на ключ). Ключ хранится только в этом браузере.
       </p>
     </div>
 
@@ -2958,6 +3025,19 @@ function renderSettings() {
         // ignore
       }
       renderPvzLayer();
+    });
+  }
+
+  const ddTokenInput = document.getElementById('dadataTokenInput');
+  if (ddTokenInput) {
+    ddTokenInput.addEventListener('change', () => {
+      const val = ddTokenInput.value.trim();
+      try {
+        if (val) localStorage.setItem('laroute_dadata_token_v1', val);
+        else localStorage.removeItem('laroute_dadata_token_v1');
+      } catch {
+        // ignore quota
+      }
     });
   }
 
@@ -4222,8 +4302,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.52.103',
+  version: 'v 1.53.113',
   changes: [
+    { v: 'v 1.053', icon: '🌍', title: 'Геокодер DaData, автосклад и адаптация под ПК', text: 'Подключён каскадный геокодер DaData с проверкой точности домов для всех городов России поверх локальных офлайн-баз, добавлен автоперенос склада при смене города маршрута, улучшен вид на экранах ПК и увеличена новогодняя метка на таймлайне.' },
     { v: 'v 1.052', icon: '🎄', title: 'Таймлайн смены', text: 'Вертикальная шкала дня (9–21) на карте с прогнозом вашего положения по времени, точкой финиша.' },
     { v: 'v 1.051', icon: '🚀', title: 'Батл с алгоритмом и плавная карта', text: 'Сквозной прогноз пробега и топлива на день с индикатором экономии/перепробега против плана, ускоренная карта без лагов (Canvas-маршрут и оптимизация FPS) и точный поиск ближайшего дома для новых корпусов и пригородов.' },
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
@@ -4233,7 +4314,6 @@ const APP_RELEASE = {
     { v: 'v 1.046', icon: '🌥️', title: 'Контрастный фон экранов', text: 'подложка вкладок «Маршрута», «Районов» и «Настроек» и верхняя шапка стали на пару тонов темнее — светло-пастельные карточки маршрута чётко выделяются и не сливаются; парящие капсулы интервалов и плавное растворение карточек на границах сверху и снизу сохранены' },
     { v: 'v 1.045', icon: '🗺️', title: 'Карточка точки на карте', text: 'единый стиль с карточками маршрута: шрифт Manrope, чистый белый фон, аккуратный круглый крестик закрытия, телефон-пилюля и компактный ряд кнопок без иконок — окно стало заметно ниже' },
     { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
-    { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' }
   ]
 };
 

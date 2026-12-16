@@ -6,6 +6,76 @@ const CACHE_KEY = 'routemap_geo_cache_v17'; // v17: сброс приближе�
 const MANUAL_CACHE_KEY = 'routemap_manual_geo_v1';
 const CITY_CACHE_KEY = 'routemap_city_bounds_v3';
 
+// v 1.53.104: DaData suggest/address — приоритетный онлайн-слой каскада (Шаг 3).
+// Гейт качества по qc_geo: 0 = точный дом, 1 = ближайший дом, 2 = центр улицы,
+// 3 = центр н.п.; 4/5 и пустые координаты — не принимаем, отдаём Шаг 4 (ArcGIS/Nominatim).
+const DADATA_URL = 'https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address';
+const DADATA_DEFAULT_TOKEN = 'ffe98367fce9498bcb290ae3ade27b3ca3ddc1f4';
+const DADATA_TOKEN_KEY = 'laroute_dadata_token_v1';
+// v 1.53.105: хвостовой запрос для строк с подгородним пунктом перед улицей
+// («Дубровка, КП Западная Ореховка, улица Дуслык, Дом 6»): parts[0] не город,
+// поэтому city/streetPart смещены и обычные запросы не находят. Собираем
+// запрос от первой части с уличным словом, подставляя город маршрута.
+function buildTailQuery(parts, mainCityNorm) {
+  const words = ['улица', 'ул', 'проспект', 'пр-кт', 'пр.', 'переулок', 'пер.', 'шоссе', 'ш.',
+    'бульвар', 'бул.', 'проезд', 'набережная', 'наб.', 'дорога', 'тракт', 'площадь', 'пл.',
+    'квартал', 'жилой комплекс'];
+  for (let i = 1; i < parts.length; i++) {
+    const w = ' ' + String(parts[i] || '').toLowerCase().replace(/[^а-яёa-z0-9]+/gi, ' ').trim() + ' ';
+    if (words.some((t) => w.includes(' ' + t + ' '))) {
+      return mainCityNorm + ', ' + parts.slice(i).join(', ');
+    }
+  }
+  return null;
+}
+
+function getDadataToken() {
+  try {
+    const t = (localStorage.getItem(DADATA_TOKEN_KEY) || '').trim();
+    return t || DADATA_DEFAULT_TOKEN;
+  } catch {
+    return DADATA_DEFAULT_TOKEN;
+  }
+}
+
+async function fetchDadata(query, signal = null) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
+    let resp;
+    try {
+      resp = await fetch(DADATA_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: 'Token ' + getDadataToken()
+        },
+        body: JSON.stringify({ query, count: 1 }),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!resp.ok) return null; // 403/429 и прочее — тихо на Шаг 4
+    const json = await resp.json();
+    const data = json && json.suggestions && json.suggestions[0] && json.suggestions[0].data;
+    if (!data) return null;
+    const lat = parseFloat(data.geo_lat);
+    const lng = parseFloat(data.geo_lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const qc = String(data.qc_geo);
+    if (qc === '0') return { lat, lng, isExact: true, approx: null, approxHouse: null, geoFrom: 'dadata_exact' };
+    if (qc === '1') return { lat, lng, isExact: false, approx: 'nearest_house', approxHouse: String(data.house || ''), geoFrom: 'dadata_nearest' };
+    if (qc === '2') return { lat, lng, isExact: false, approx: 'street_center', approxHouse: null, geoFrom: 'dadata_approx' };
+    if (qc === '3') return { lat, lng, isExact: false, approx: 'settlement_center', approxHouse: null, geoFrom: 'dadata_approx' };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // User-defined delivery zone polygon (Perm + Kondratovo + Gayva + Lyovshino + Zakamsk)
 const DELIVERY_ZONE_POLYGON = [
   [58.148, 56.375],
@@ -18,9 +88,8 @@ const DELIVERY_ZONE_POLYGON = [
   [57.942, 56.185],
   [57.962, 56.135],
   [57.972, 56.085],
-  [58.005, 56.085],
-  [58.015, 55.980],
-  [57.992, 55.920],
+  [57.993, 55.898],
+  [58.012, 55.886],
   [58.005, 55.885],
   [58.030, 55.895],
   [58.058, 55.990],
@@ -173,6 +242,28 @@ function findHouseInMap(houses, targetHouse) {
 
 // Ближайший известный дом по числовому номеру на этой же улице: новый дом/корпус
 // ставится рядом с реальной улицей, а не улетает в центр одноимённой улицы города
+// v 1.53.106: детектор «улиц-хамелеонов» — одноимённые улицы из разных н.п.
+// (Изумрудная: Налимиха + Мартьяново + Кондратово) попадают в один ключ базы.
+// Для таких улиц приближённый подбор (ближайший дом, центр улицы) даёт точки
+// в десятках километров — приближения не отдаём, дом ищут онлайн-геокодеры.
+const multiClusterMemo = new WeakMap();
+function isMultiClusterStreet(houses, maxGapKm = 2) {
+  if (!houses) return false;
+  if (multiClusterMemo.has(houses)) return multiClusterMemo.get(houses);
+  const pts = Object.values(houses).filter((p) => Array.isArray(p) && p.length === 2);
+  let res = false;
+  for (let i = 0; i < pts.length && !res; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      if (haversineKm(pts[i][0], pts[i][1], pts[j][0], pts[j][1]) > maxGapKm) {
+        res = true;
+        break;
+      }
+    }
+  }
+  multiClusterMemo.set(houses, res);
+  return res;
+}
+
 function findNearestHouseInMap(houses, targetHouse) {
   if (!houses || !targetHouse) return null;
   const m = normalizeHouse(targetHouse).match(/^(\d+)/);
@@ -271,6 +362,13 @@ export async function lookupLocalDb(rawAddress, mainCity) {
       const near = findNearestHouseInMap(houses, housePart);
       if (near) return near;
     }
+  }
+  // 1в. v 1.53.106: улица-хамелеон. Точного дома нет, а приближения
+  // (ближайший дом, центр улицы) здесь бывают в десятках километров
+  // (Изумрудная 19 -> дом 18 в Мартьяново). Отдаём null, чтобы каскад
+  // дошёл до онлайн-геокодеров.
+  if (housePart && matchedMaps.some((h) => isMultiClusterStreet(h))) {
+    return null;
   }
 
   // 2. Token-based street lookup ONLY if Step 1 didn't find the exact street key
@@ -661,6 +759,15 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
             if (onStopGeocoded) onStopGeocoded(stop);
             continue;
           }
+          // v 1.53.106: локальная база не подтверждает приближённую запись —
+          // точка может быть улицей-хамелеоном (Изумрудная 19 -> дом 18 в
+          // Мартьяново). Выбрасываем запись из кэша и перегеокодируем точку.
+          if (!rehit || rehit.lat == null) {
+            delete cache[stop.normAddress];
+            saveJson(CACHE_KEY, cache);
+            pending.push(stop);
+            continue;
+          }
         } catch {
           // не удалось перепроверить — кэш остаётся как есть
         }
@@ -726,6 +833,26 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
       }
     } else if (localHit?.streetFallback) {
       localStreetFallback = localHit.streetFallback;
+    }
+
+    // 1а. v 1.53.104: Шаг 3 — DaData suggest/address до ArcGIS/Nominatim;
+    // при qc 0–3 возвращает хит и общий кэш закэширует его, при 4/5 и ошибках — null
+    if (!coords) {
+      const dd = await fetchDadata(houseQuery, signal);
+      if (dd) coords = dd;
+      if (!dd && streetQuery !== houseQuery) {
+        const ddStreet = await fetchDadata(streetQuery, signal);
+        if (ddStreet) coords = ddStreet;
+      }
+    }
+    // 1б. v 1.53.105: хвостовая попытка DaData — только если houseQuery и
+    // streetQuery не нашлись и parts[0] не совпадает с городом маршрута
+    if (!coords && mainCityNorm && city !== mainCityNorm && parts.length > 1) {
+      const tailQuery = buildTailQuery(parts, mainCityNorm);
+      if (tailQuery && tailQuery !== houseQuery && tailQuery !== streetQuery) {
+        const ddTail = await fetchDadata(tailQuery, signal);
+        if (ddTail) coords = ddTail;
+      }
     }
 
     // 1. Online Primary: ArcGIS World Geocoder (only if not found in local DB)
@@ -851,6 +978,10 @@ export async function geocodeSingleAddress(rawAddress, hintCity = '') {
   const streetTokens = extractStreetTokens(streetPart);
   const cityCenter = city ? await getCityCenter(city) : null;
   const houseQuery = housePart ? `${city}, ${streetPart}, ${housePart}` : clean;
+
+  // v 1.53.104: Шаг 3 — DaData до ArcGIS/Nominatim
+  const ddSingle = await fetchDadata(houseQuery);
+  if (ddSingle) return ddSingle;
 
   try {
     const coords = await fetchArcGis(houseQuery, cityCenter, streetTokens, housePart, city);

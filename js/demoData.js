@@ -19,13 +19,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P01C', price: 1236, qty: 1 }
       ],
       client: 'Демо Клиент №1',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 6097,
       totalQty: 7,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Левченко, Дом 6, Кв. 11',
+      address: 'г. Пермь, ул. Левченко, Дом 6',
       comment: ''
     },
     {
@@ -33,13 +33,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-002',
       packs: [{ code: 'DEMO-P02', price: 9233, qty: 1 }],
       client: 'Демо Клиент №2',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 9233,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Космонавта Леонова, Дом 50, Кв. 112',
+      address: 'г. Пермь, ул. Космонавта Леонова, Дом 50',
       comment: ''
     },
     {
@@ -47,13 +47,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-003',
       packs: [{ code: 'DEMO-P03', price: 1237, qty: 2 }],
       client: 'Демо Клиент №3',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 1237,
       totalQty: 2,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'Пермь, улица Овчинникова, Дом 15А, Кв. 181',
+      address: 'Пермь, улица Овчинникова, Дом 15А',
       comment: '1-ый подъезд, 5 этаж, средний дом, зеленый'
     },
     {
@@ -64,13 +64,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P04B', price: 18848, qty: 5 }
       ],
       client: 'Демо Клиент №4',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 24848,
       totalQty: 6,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Малкова, Дом 12, Кв. 203',
+      address: 'г. Пермь, ул. Малкова, Дом 12',
       comment: 'доставка строго после 18:00'
     },
     {
@@ -82,13 +82,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P05C', price: 1090, qty: 1 }
       ],
       client: 'Демо Клиент №5',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 15340,
       totalQty: 8,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'Пермь, Стахановская улица, Дом 52А, Кв. 92',
+      address: 'Пермь, Стахановская улица, Дом 52А',
       comment: '12 этаж'
     },
     {
@@ -96,13 +96,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-006',
       packs: [{ code: 'DEMO-P06', price: 23087, qty: 2 }],
       client: 'Демо Клиент №6',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 23087,
       totalQty: 2,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Малая, Дом 3, Кв. 124',
+      address: 'г. Пермь, ул. Малая, Дом 3',
       comment: ''
     },
     {
@@ -113,13 +113,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P07B', price: 11656, qty: 3 }
       ],
       client: 'Демо Клиент №5',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 25464,
       totalQty: 5,
       daysOnWarehouse: 0.5,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'Пермь, Стахановская улица, Дом 52А, Кв. 92',
+      address: 'Пермь, Стахановская улица, Дом 52А',
       comment: '12 этаж'
     },
     {
@@ -130,27 +130,28 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P08B', price: 3091, qty: 1 }
       ],
       client: 'Демо Клиент №8',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 6023,
       totalQty: 2,
       daysOnWarehouse: 1,
       deliveryAttempts: 0,
-      interval: '09:00 - 14:00',
-      address: 'Пермь, шоссе Космонавтов, Дом 131, Кв. 34',
+      interval: '13:00 - 14:00',
+      address: 'Пермь, шоссе Космонавтов, Дом 131',
       comment: ''
     },
     {
       num: 9,
       orderId: 'DEMO-009',
+      demoReschedule: true,
       packs: [{ code: 'DEMO-P09', price: 3023, qty: 1 }],
       client: 'Демо Клиент №9',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 3023,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'Пермь, улица Крылова, Дом 15А, Кв. 16',
+      address: 'Пермь, улица Крылова, Дом 15А',
       comment: ''
     },
     {
@@ -158,13 +159,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-010',
       packs: [{ code: 'DEMO-P10', price: 7126, qty: 1 }],
       client: 'Демо Клиент №10',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 7126,
       totalQty: 1,
       daysOnWarehouse: 1,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'Пермь, улица Карпинского, Дом 99Г, Кв. 72',
+      address: 'Пермь, улица Карпинского, Дом 99Г',
       comment: 'Подъезд 1, этаж 9'
     },
     {
@@ -172,13 +173,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-011',
       packs: [{ code: 'DEMO-P11', price: 3097, qty: 1 }],
       client: 'Демо Клиент №11',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 3097,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, Спартаковская улица, Дом 3, Кв. 97',
+      address: 'г. Пермь, Спартаковская улица, Дом 3',
       comment: ''
     },
     {
@@ -186,13 +187,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-012',
       packs: [{ code: 'DEMO-P12', price: 2308, qty: 1 }],
       client: 'Демо Клиент №12',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 2308,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, улица Мира, Дом 20, Кв. 7',
+      address: 'г. Пермь, улица Мира, Дом 20',
       comment: '1'
     },
     {
@@ -200,13 +201,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-013',
       packs: [{ code: 'DEMO-P13', price: 5354, qty: 1 }],
       client: 'Демо Клиент №13',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 5354,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, шоссе Космонавтов, Дом 86А, Кв. 101',
+      address: 'г. Пермь, шоссе Космонавтов, Дом 86А',
       comment: '1 подъезд 16 эт. Домофон 101'
     },
     {
@@ -214,13 +215,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-014',
       packs: [{ code: 'DEMO-P14', price: 13931, qty: 1 }],
       client: 'Демо Клиент №14',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 13931,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Космонавта Беляева, Дом 45, Кв. 154',
+      address: 'г. Пермь, ул. Космонавта Беляева, Дом 45',
       comment: ''
     },
     {
@@ -228,13 +229,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-015',
       packs: [{ code: 'DEMO-P15', price: 10176, qty: 3 }],
       client: 'Демо Клиент №15',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 10176,
       totalQty: 3,
       daysOnWarehouse: 0.5,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'Пермь, улица Карпинского, Дом 50, Кв. 568',
+      address: 'Пермь, улица Карпинского, Дом 50',
       comment: '8, 5 этаж'
     },
     {
@@ -245,13 +246,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P16B', price: 4413, qty: 1 }
       ],
       client: 'Демо Клиент №14',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 22931,
       totalQty: 3,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Космонавта Беляева, Дом 45, Кв. 154',
+      address: 'г. Пермь, ул. Космонавта Беляева, Дом 45',
       comment: ''
     },
     {
@@ -262,13 +263,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P17B', price: 6792, qty: 1 }
       ],
       client: 'Демо Клиент №17',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 21549,
       totalQty: 3,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 14:00',
-      address: 'г. Пермь, ул. Овчинникова, Дом 35А, Кв. 60',
+      address: 'г. Пермь, ул. Овчинникова, Дом 35А',
       comment: ''
     },
     {
@@ -279,13 +280,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P18B', price: 31416, qty: 2 }
       ],
       client: 'Демо Клиент №18',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 58015,
       totalQty: 4,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 15:00',
-      address: 'деревня Кондратово, улица Г.Н. Нифантова, Дом 3к2, Кв. 169',
+      address: 'деревня Кондратово, улица Г.Н. Нифантова, Дом 3к2',
       comment: ''
     },
     {
@@ -293,13 +294,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-019',
       packs: [{ code: 'DEMO-P19', price: 8760, qty: 5 }],
       client: 'Демо Клиент №19',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 8760,
       totalQty: 5,
       daysOnWarehouse: 2,
       deliveryAttempts: 0,
       interval: '09:00 - 15:00',
-      address: 'Кондратово, Камская улица, Дом 7, Кв. 1',
+      address: 'Кондратово, Камская улица, Дом 7',
       comment: '1'
     },
     {
@@ -307,13 +308,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-020',
       packs: [{ code: 'DEMO-P20', price: 3716, qty: 1 }],
       client: 'Демо Клиент №20',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 3716,
       totalQty: 1,
       daysOnWarehouse: 0.5,
       deliveryAttempts: 0,
       interval: '09:00 - 21:00',
-      address: 'Пермь, шоссе Космонавтов, Дом 108, Кв. 151',
+      address: 'Пермь, шоссе Космонавтов, Дом 108',
       comment: '12, 4 этаж'
     },
     {
@@ -321,13 +322,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-021',
       packs: [{ code: 'DEMO-P21', price: 3119, qty: 1 }],
       client: 'Демо Клиент №20',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 3119,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 21:00',
-      address: 'Пермь, шоссе Космонавтов, Дом 108, Кв. 151',
+      address: 'Пермь, шоссе Космонавтов, Дом 108',
       comment: '12, 4 этаж'
     },
     {
@@ -335,13 +336,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-022',
       packs: [{ code: 'DEMO-P22', price: 5490, qty: 1 }],
       client: 'Демо Клиент №22',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 5490,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '09:00 - 21:00',
-      address: 'г. Пермь, ул. Льва Толстого, Дом 25, Кв. 45',
+      address: 'г. Пермь, ул. Льва Толстого, Дом 25',
       comment: '6 этаж'
     },
     {
@@ -349,13 +350,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-023',
       packs: [{ code: 'DEMO-P23', price: 2416, qty: 1 }],
       client: 'Демо Клиент №23',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 2416,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '13:00 - 18:00',
-      address: 'г. Пермь, ш. Космонавтов, Дом 116, Кв. 23',
+      address: 'г. Пермь, ш. Космонавтов, Дом 116',
       comment: ''
     },
     {
@@ -363,13 +364,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-024',
       packs: [{ code: 'DEMO-P24', price: 3500, qty: 1 }],
       client: 'Демо Клиент №23',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 3500,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '13:00 - 18:00',
-      address: 'г. Пермь, ш. Космонавтов, Дом 116, Кв. 23',
+      address: 'г. Пермь, ш. Космонавтов, Дом 116',
       comment: ''
     },
     {
@@ -377,7 +378,7 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-025',
       packs: [{ code: 'DEMO-P25', price: 5985, qty: 1 }],
       client: 'Демо Клиент №25',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 5985,
       totalQty: 1,
       daysOnWarehouse: 0,
@@ -391,13 +392,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-026',
       packs: [{ code: 'DEMO-P26', price: 712, qty: 1 }],
       client: 'Демо Клиент №23',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 712,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '13:00 - 18:00',
-      address: 'г. Пермь, ш. Космонавтов, Дом 116, Кв. 23',
+      address: 'г. Пермь, ш. Космонавтов, Дом 116',
       comment: ''
     },
     {
@@ -405,7 +406,7 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-027',
       packs: [{ code: 'DEMO-P27', price: 15860, qty: 2 }],
       client: 'Демо Клиент №27',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 15860,
       totalQty: 2,
       daysOnWarehouse: 0,
@@ -419,13 +420,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-028',
       packs: [{ code: 'DEMO-P28', price: 5964, qty: 1 }],
       client: 'Демо Клиент №28',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 5964,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '13:00 - 18:00',
-      address: 'Пермь, улица Архитектора Свиязева, Дом 38, Кв. 70',
+      address: 'Пермь, улица Архитектора Свиязева, Дом 38',
       comment: '2'
     },
     {
@@ -433,13 +434,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-029',
       packs: [{ code: 'DEMO-P29', price: 3639, qty: 1 }],
       client: 'Демо Клиент №29',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 3639,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '13:00 - 18:00',
-      address: 'г. Пермь, ул. Рабочая, Дом 7, Кв. 185',
+      address: 'г. Пермь, ул. Рабочая, Дом 7',
       comment: ''
     },
     {
@@ -450,13 +451,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P30B', price: 1857, qty: 1 }
       ],
       client: 'Демо Клиент №30',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 32702,
       totalQty: 6,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '15:00 - 21:00',
-      address: 'Кондратово, улица Садовое Кольцо, Дом 1, Кв. 16',
+      address: 'Кондратово, улица Садовое Кольцо, Дом 1',
       comment: '1-5'
     },
     {
@@ -473,7 +474,7 @@ export const DEMO_ROUTE_DATA = {
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '15:00 - 21:00',
-      address: 'Кондратово, Водопроводная улица, Дом 4А, Кв. 365',
+      address: 'Кондратово, Водопроводная улица, Дом 4А',
       comment: '3 подъезд 10 этаж. Набрать за час 81234567890'
     },
     {
@@ -484,13 +485,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P32B', price: 33412, qty: 9 }
       ],
       client: 'Демо Клиент №32',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 37011,
       totalQty: 10,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '15:00 - 21:00',
-      address: 'Кондратово, Водопроводная улица, Дом 4А, Кв. 365',
+      address: 'Кондратово, Водопроводная улица, Дом 4А',
       comment: '3'
     },
     {
@@ -498,13 +499,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-033',
       packs: [{ code: 'DEMO-P33', price: 2933, qty: 1 }],
       client: 'Демо Клиент №33',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 2933,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '15:00 - 21:00',
-      address: 'Кондратово, улица Культуры, Дом 4, Кв. 211',
+      address: 'Кондратово, улица Культуры, Дом 4',
       comment: '1, этаж 2'
     },
     {
@@ -516,13 +517,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P34C', price: 22190, qty: 1 }
       ],
       client: 'Демо Клиент №34',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 61602,
       totalQty: 3,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'Пермь, шоссе Космонавтов, Дом 112, Кв. 96',
+      address: 'Пермь, шоссе Космонавтов, Дом 112',
       comment: 'Этаж 13'
     },
     {
@@ -537,13 +538,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P35F', price: 2970, qty: 1 }
       ],
       client: 'Демо Клиент №35',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 58220,
       totalQty: 14,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'г. Пермь, ш. Космонавтов, Дом 215, Кв. 140',
+      address: 'г. Пермь, ш. Космонавтов, Дом 215',
       comment: ''
     },
     {
@@ -551,13 +552,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-036',
       packs: [{ code: 'DEMO-P36', price: 2455, qty: 2 }],
       client: 'Демо Клиент №36',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 2455,
       totalQty: 2,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'г. Пермь, ул. Геологов, Дом 19, Кв. 95',
+      address: 'г. Пермь, ул. Геологов, Дом 19',
       comment: ''
     },
     {
@@ -568,13 +569,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P37B', price: 6383, qty: 1 }
       ],
       client: 'Демо Клиент №37',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 12219,
       totalQty: 2,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'Пермь, улица Карпинского, Дом 109, Кв. 126',
+      address: 'Пермь, улица Карпинского, Дом 109',
       comment: '4 подъезд, 6 этаж'
     },
     {
@@ -586,13 +587,13 @@ export const DEMO_ROUTE_DATA = {
         { code: 'DEMO-P38C', price: 32850, qty: 10 }
       ],
       client: 'Демо Клиент №38',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 37289,
       totalQty: 13,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'г. Пермь, ул. Карпинского, Дом 53а, Кв. 36',
+      address: 'г. Пермь, ул. Карпинского, Дом 53а',
       comment: 'Этаж 8'
     },
     {
@@ -600,13 +601,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-039',
       packs: [{ code: 'DEMO-P39', price: 2399, qty: 1 }],
       client: 'Демо Клиент №2',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 2399,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'г. Пермь, ул. Космонавта Леонова, Дом 50, Кв. 112',
+      address: 'г. Пермь, ул. Космонавта Леонова, Дом 50',
       comment: ''
     },
     {
@@ -614,13 +615,13 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-040',
       packs: [{ code: 'DEMO-P40', price: 1499, qty: 1 }],
       client: 'Демо Клиент №2',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 1499,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'г. Пермь, ул. Космонавта Леонова, Дом 50, Кв. 112',
+      address: 'г. Пермь, ул. Космонавта Леонова, Дом 50',
       comment: ''
     },
     {
@@ -628,14 +629,28 @@ export const DEMO_ROUTE_DATA = {
       orderId: 'DEMO-041',
       packs: [{ code: 'DEMO-P41', price: 1805, qty: 1 }],
       client: 'Демо Клиент №41 (Перегруз)',
-      phone: '+71234567890',
+      phone: '+79001234567',
       totalPrice: 1805,
       totalQty: 1,
       daysOnWarehouse: 0,
       deliveryAttempts: 0,
       interval: '17:00 - 21:00',
-      address: 'Пермь, улица Мира, Дом 115Б, Кв. 56',
+      address: 'г. Пермь, улица Мира, Дом 11',
       comment: '1 подъезд. 7 этаж'
+    },
+    {
+      num: 42,
+      orderId: 'DEMO-042',
+      packs: [{ code: 'DEMO-P42', price: 2450, qty: 1 }],
+      client: 'Демо Клиент №42 (ПВЗ)',
+      phone: '+79001234567',
+      totalPrice: 2450,
+      totalQty: 1,
+      daysOnWarehouse: 0,
+      deliveryAttempts: 0,
+      interval: '13:00 - 18:00',
+      address: 'Пермь, ул. Мира, 59',
+      comment: ''
     }
   ]
 };

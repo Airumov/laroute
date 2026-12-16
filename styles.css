@@ -762,6 +762,18 @@ html, body {
   100% { box-shadow: 0 0 0 10px rgba(217, 119, 6, 0), 0 2px 8px rgba(0, 0, 0, 0.35); }
 }
 
+/* Риск подмены: мягкая красная пульсация маркера */
+.custom-pin.is-swap-risk {
+  box-shadow: 0 0 0 3px rgba(190, 18, 60, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  animation: pulse-swaprisk 2.2s infinite;
+}
+
+@keyframes pulse-swaprisk {
+  0% { box-shadow: 0 0 0 3px rgba(190, 18, 60, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
+  60% { box-shadow: 0 0 0 10px rgba(190, 18, 60, 0), 0 2px 8px rgba(0, 0, 0, 0.35); }
+  100% { box-shadow: 0 0 0 10px rgba(190, 18, 60, 0), 0 2px 8px rgba(0, 0, 0, 0.35); }
+}
+
 .custom-pin.is-done {
   opacity: 0.45;
   filter: grayscale(0.5);
@@ -4836,23 +4848,43 @@ button, input, select, textarea {
 /* v 1.51.102: кнопка таймлайна скрывается вместе с зумом при открытом попапе маркера */
 #viewMap.has-open-popup .timeline-root {
   display: none !important;
-}
-
-/* v 1.52.103: новогодняя ёлочка на плановой точке таймлайна */
+}/* v 1.52.103: новогодняя ёлочка на плановой точке таймлайна */
 .custom-pin.is-timeline-target::before {
   content: '';
   position: absolute;
-  top: -7px;
-  right: -8px;
-  width: 18px;
-  height: 18px;
-  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2211%22%20fill%3D%22%23ffffff%22%2F%3E%3Cpath%20d%3D%22M12%201.2l1.1%202.2%202.4.3-1.75%201.7.4%202.4-2.15-1.15-2.15%201.15.4-2.4-1.75-1.7%202.4-.3z%22%20fill%3D%22%23f6c247%22%2F%3E%3Cpath%20d%3D%22M12%205.6L15.9%2010.6h-2.5l2.9%203.8h-3.1l2.6%203.6H8.2l2.6-3.6H7.7l2.9-3.8h-2.5z%22%20fill%3D%22%232e7d43%22%2F%3E%3Crect%20x%3D%2211%22%20y%3D%2218.2%22%20width%3D%222%22%20height%3D%222.7%22%20rx%3D%220.7%22%20fill%3D%22%238d5a2b%22%2F%3E%3Ccircle%20cx%3D%2210.3%22%20cy%3D%2213.4%22%20r%3D%220.85%22%20fill%3D%22%23e5484d%22%2F%3E%3Ccircle%20cx%3D%2213.9%22%20cy%3D%2212.2%22%20r%3D%220.85%22%20fill%3D%22%23f6c247%22%2F%3E%3Ccircle%20cx%3D%2212.1%22%20cy%3D%2216.2%22%20r%3D%220.85%22%20fill%3D%22%23e5484d%22%2F%3E%3C%2Fsvg%3E") no-repeat center / contain;
+  top: -18px;
+  right: -18px;
+  width: 26px;
+  height: 26px;
+  background: #ffffff url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 width=%2720%27 height=%2720%27%3E%3Cg transform=%27translate%280 2.4%29%27%3E%3Cpath d=%27M12 3 L6.6 9.6 H9.6 L4.9 16.8 H19.1 L14.4 9.6 H17.4 Z%27 fill=%27%232e7d43%27/%3E%3Ccircle cx=%2710.4%27 cy=%278.2%27 r=%271.05%27 fill=%27%23e5484d%27/%3E%3Ccircle cx=%2713.6%27 cy=%278.4%27 r=%271.05%27 fill=%27%23f6c247%27/%3E%3Ccircle cx=%2712%27 cy=%2711%27 r=%271%27 fill=%27%23f6c247%27/%3E%3Ccircle cx=%2711%27 cy=%2713.6%27 r=%271.1%27 fill=%27%23e5484d%27/%3E%3Ccircle cx=%2713.4%27 cy=%2714.4%27 r=%271.1%27 fill=%27%23f6c247%27/%3E%3Cpath d=%27M12 1.2 L12.68 2.97 L14.57 3.07 L13.09 4.26 L13.59 6.08 L12 5.05 L10.41 6.08 L10.91 4.26 L9.43 3.07 L11.32 2.97 Z%27 fill=%27%23f6c247%27/%3E%3C/g%3E%3C/svg%3E") no-repeat center / 20px 20px;
   filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.35));
   z-index: 3;
   pointer-events: none;
   animation: xmas-pop 0.25s ease;
+  border-radius: 50%;
 }
+
+
 @keyframes xmas-pop {
   from { opacity: 0; transform: scale(0.4); }
   to   { opacity: 1; transform: scale(1); }
+}
+
+/* v 1.53.107-beta.4: десктоп-адаптация (>=860px). Мобильная вёрстка (<768px) не тронута */
+@media (min-width: 860px) {
+  /* 1. Карточка «Пробег и топливо» — в одну колонку с карточками «Районов»
+     (их ширину задаёт контейнер .analytics-content: max-width 900px, margin auto) */
+  #viewAnalytics .mileage-card, .mileage-card { width: calc(100% - 32px) !important; max-width: 900px !important; margin-left: auto !important; margin-right: auto !important; } /* !important: базовое правило .mileage-card задано с width: 100% !important */
+  /* 2. Список заказов и панель поиска/сортировки вкладки «Маршрут» */
+  .list-toolbar { max-width: 920px; margin-left: auto; margin-right: auto; }
+  #stopsList { max-width: 920px; margin-left: auto; margin-right: auto; }
+  /* 3. Верхний бар статистики: счётчики без гигантских зазоров на 1920px */
+  .stats-row { width: 680px; max-width: calc(100vw - 32px); margin-left: auto; margin-right: auto; justify-content: space-between; }
+  .controls-bar { max-width: 920px; margin-left: auto; margin-right: auto; }
+  .slot-search { width: 100%; max-width: 920px; margin-left: auto; margin-right: auto; }
+  /* 4. Строка капсул фильтров над картой; зум/таймлайн (Leaflet-контролы) и
+     кнопка «Маршрут» (.map-floating-controls) остаются на краях карты */
+  .filter-row { width: 680px; max-width: calc(100vw - 32px); margin-left: auto; margin-right: auto; justify-content: center; flex-wrap: wrap; }
+  /* 5. Нижняя навигация — плавающий док по центру снизу */
+  .bottom-nav { position: fixed; width: 680px; max-width: calc(100vw - 32px); left: 50%; right: auto; transform: translateX(-50%); bottom: 12px; border-radius: 22px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12); justify-content: space-around; }
 }
